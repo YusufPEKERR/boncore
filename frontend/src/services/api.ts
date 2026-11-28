@@ -425,21 +425,21 @@ export const api = {
   },
 
   // Area & Table CRUD Operations
-  async createArea(name: string, order_index: number = 0): Promise<any> {
+  async createArea(name: string, order_index: number = 0, mobile_columns: number = 2, table_flow: 'horizontal' | 'vertical' = 'horizontal'): Promise<any> {
     const res = await fetch(`${API_BASE}/tables/areas`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, order_index })
+      body: JSON.stringify({ name, order_index, mobile_columns, table_flow })
     });
     if (!res.ok) throw new Error((await res.json()).detail || 'Bölge oluşturulamadı.');
     return res.json();
   },
 
-  async updateArea(area_id: number, name: string, order_index?: number): Promise<any> {
+  async updateArea(area_id: number, name: string, order_index?: number, mobile_columns?: number, table_flow?: 'horizontal' | 'vertical'): Promise<any> {
     const res = await fetch(`${API_BASE}/tables/areas/${area_id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, order_index })
+      body: JSON.stringify({ name, order_index, mobile_columns, table_flow })
     });
     if (!res.ok) throw new Error((await res.json()).detail || 'Bölge güncellenemedi.');
     return res.json();

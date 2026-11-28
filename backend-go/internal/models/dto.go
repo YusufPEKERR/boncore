@@ -78,8 +78,10 @@ type StaffUserUpdate struct {
 // ============================================================================
 
 type AreaCreate struct {
-	Name       string `json:"name"`
-	OrderIndex *int   `json:"order_index"`
+	Name          string  `json:"name"`
+	OrderIndex    *int    `json:"order_index"`
+	MobileColumns *int    `json:"mobile_columns"`
+	TableFlow     *string `json:"table_flow"`
 }
 
 type AreaReorderRequest struct {
@@ -224,7 +226,9 @@ type ProductMenuDTO struct {
 	Station            string             `json:"station"`
 	OrderIndex         int                `json:"order_index"`
 	Unit               string             `json:"unit"`
-	StockQuantity      float64            `json:"stock_quantity"`
+	TrackStock         bool               `json:"track_stock"`
+	HasStockTracking   bool               `json:"has_stock_tracking"`
+	StockQuantity      *float64           `json:"stock_quantity"`
 	HasRecipe          bool               `json:"has_recipe"`
 	RecipeItems        []RecipeBOMItemDTO `json:"recipe_items"`
 	MissingIngredients []RecipeBOMItemDTO `json:"missing_ingredients"`

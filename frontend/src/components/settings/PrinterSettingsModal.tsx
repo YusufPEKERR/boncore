@@ -124,10 +124,10 @@ export const PrinterSettingsModal: React.FC<PrinterSettingsModalProps> = ({
     if (config) {
       setName(config.name || '');
 
-      // Hedef yazıcıyı algılanan yazıcılarla eşleştir
+      // Hedef yazıcıyı algılanan yazıcılarla eşleştir (IP öneki varsa farklı kasa ile karıştırma)
       let resolvedTarget = config.target_printer || '';
-      if (resolvedTarget && !detectedPrinters.some(p => p.qualifiedKey === resolvedTarget)) {
-        const plainTarget = resolvedTarget.includes('::') ? resolvedTarget.split('::')[1] : resolvedTarget;
+      if (resolvedTarget && !resolvedTarget.includes('::') && !detectedPrinters.some(p => p.qualifiedKey === resolvedTarget)) {
+        const plainTarget = resolvedTarget;
         const matched = detectedPrinters.find(
           p => p.displayName.toLowerCase() === plainTarget.toLowerCase()
         );

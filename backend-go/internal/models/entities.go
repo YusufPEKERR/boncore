@@ -120,6 +120,7 @@ type StaffUser struct {
 	PinCode       string     `gorm:"size:120;not null" json:"-"`
 	PinHash       *string    `gorm:"size:255" json:"-"`
 	PinLookupHash *string    `gorm:"size:128;index" json:"-"`
+	PinEncrypted  *string    `gorm:"size:255" json:"-"`
 	Role          string     `gorm:"size:50;not null;default:waiter" json:"role"`
 	RestaurantID  *int       `gorm:"index;default:1" json:"restaurant_id,omitempty"`
 	IsActive      bool       `gorm:"default:true" json:"is_active"`
@@ -131,10 +132,12 @@ func (StaffUser) TableName() string { return "staff_users" }
 
 // Area -> table: areas
 type Area struct {
-	ID         int     `gorm:"primaryKey;autoIncrement" json:"id"`
-	Name       string  `gorm:"size:50;not null" json:"name"`
-	OrderIndex int     `gorm:"default:0" json:"order_index"`
-	Tables     []Table `gorm:"foreignKey:AreaID;constraint:OnDelete:CASCADE" json:"tables,omitempty"`
+	ID            int     `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name          string  `gorm:"size:50;not null" json:"name"`
+	OrderIndex    int     `gorm:"default:0" json:"order_index"`
+	MobileColumns int     `gorm:"default:2" json:"mobile_columns"`
+	TableFlow     string  `gorm:"size:20;default:horizontal" json:"table_flow"`
+	Tables        []Table `gorm:"foreignKey:AreaID;constraint:OnDelete:CASCADE" json:"tables,omitempty"`
 }
 
 func (Area) TableName() string { return "areas" }
@@ -200,6 +203,7 @@ type Product struct {
 	Allergens   StringSlice `gorm:"type:jsonb;default:'[]'" json:"allergens"`
 	IsVegan        bool        `gorm:"default:false" json:"is_vegan"`
 	IsSpicy        bool        `gorm:"default:false" json:"is_spicy"`
+	TrackStock     *bool       `gorm:"default:true" json:"track_stock"`
 	AllowNegStock  bool        `gorm:"default:false" json:"allow_negative_stock"`
 
 	Category       *Category        `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
@@ -209,6 +213,11 @@ type Product struct {
 }
 
 func (Product) TableName() string { return "products" }
+
+// IsStockTracked reports whether per-product stock tracking is enabled (defaults to true for legacy/nil rows).
+func (p Product) IsStockTracked() bool {
+	return p.TrackStock == nil || *p.TrackStock
+}
 
 // ProductVariant -> table: product_variants
 type ProductVariant struct {

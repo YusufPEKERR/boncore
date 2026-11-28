@@ -67,4 +67,6 @@ Thumbs.db
 cloudflared.exe
 backend/.auth_secret
 **/.auth_secret
+backend/.master_password
+**/.master_password
 

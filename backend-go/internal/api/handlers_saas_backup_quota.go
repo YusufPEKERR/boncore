@@ -19,6 +19,76 @@ import (
 
 var backupRestoreMu sync.Mutex
 
+// CreateTenantBackupSnapshot creates a WAL-checkpointed atomic SQLite backup and records it in master DB.
+func CreateTenantBackupSnapshot(svc *service.Services, tenant *models.RestaurantTenant, backupType string) (*models.TenantBackup, error) {
+	if svc == nil || svc.DBManager == nil || tenant == nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "Geçersiz yedekleme parametreleri.")
+	}
+	backupsDir := filepath.Join(svc.DBManager.GetSqliteBaseDir(), "data", "backups")
+	_ = os.MkdirAll(backupsDir, 0755)
+
+	tenantDB, tErr := svc.DBManager.GetTenantDB(tenant.Code)
+	if tErr != nil {
+		return nil, fiber.NewError(fiber.StatusInternalServerError, "İşletme veritabanı açılamadı: "+tErr.Error())
+	}
+	if tenantDB.Dialector.Name() == "postgres" {
+		return nil, fiber.NewError(fiber.StatusNotImplemented, "PostgreSQL modunda yedekleme işlemleri pg_dump aracılığıyla yapılmalıdır.")
+	}
+
+	_ = tenantDB.Exec("PRAGMA wal_checkpoint(TRUNCATE);").Error
+
+	ts := time.Now().Format("20060102_150405")
+	safeCode := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			return r
+		}
+		return '_'
+	}, tenant.Code)
+	safeType := strings.TrimSpace(backupType)
+	if safeType == "" {
+		safeType = "manual"
+	}
+	backupFileName := fmt.Sprintf("%s_%s_%s.bak", safeCode, safeType, ts)
+	backupFilePath := filepath.Join(backupsDir, backupFileName)
+	absBackupsDir, _ := filepath.Abs(backupsDir)
+	absTarget, _ := filepath.Abs(backupFilePath)
+	if absBackupsDir != "" && !strings.HasPrefix(absTarget, absBackupsDir+string(filepath.Separator)) {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "Geçersiz yedek dosya yolu.")
+	}
+
+	escapedBackupPath := strings.ReplaceAll(strings.ReplaceAll(backupFilePath, "\\", "/"), "'", "''")
+	if vacErr := tenantDB.Exec(fmt.Sprintf("VACUUM INTO '%s';", escapedBackupPath)).Error; vacErr != nil {
+		srcPath := svc.DBManager.GetTenantDBPath(tenant.Code)
+		if cErr := copyFile(srcPath, backupFilePath); cErr != nil {
+			return nil, fiber.NewError(fiber.StatusInternalServerError, "Yedek dosyası oluşturulamadı: "+cErr.Error())
+		}
+	}
+
+	fileInfo, sErr := os.Stat(backupFilePath)
+	if sErr != nil {
+		return nil, fiber.NewError(fiber.StatusInternalServerError, "Yedek dosyası okunamadı: "+sErr.Error())
+	}
+	fileSizeBytes := fileInfo.Size()
+	fileSizeMB := round2(float64(fileSizeBytes) / (1024 * 1024))
+	checksumHex := computeFileSHA256(backupFilePath)
+
+	backupRecord := models.TenantBackup{
+		TenantCode:     tenant.Code,
+		BackupName:     backupFileName,
+		FilePath:       backupFilePath,
+		FileSizeBytes:  fileSizeBytes,
+		FileSizeMB:     fileSizeMB,
+		ChecksumSHA256: &checksumHex,
+		BackupType:     safeType,
+		Status:         "completed",
+		CreatedBy:      "master_admin",
+	}
+	if err := svc.DBManager.MasterGorm.Create(&backupRecord).Error; err != nil {
+		return nil, fiber.NewError(fiber.StatusInternalServerError, "Yedek kaydı veritabanına yazılamadı: "+err.Error())
+	}
+	return &backupRecord, nil
+}
+
 // RegisterSaaSBackupQuotaRoutes mounts R7 Database Backup & Storage Quota routes
 func RegisterSaaSBackupQuotaRoutes(group fiber.Router, svc *service.Services) {
 	// Base backups directory: <sqliteBaseDir>/data/backups
@@ -36,67 +106,9 @@ func RegisterSaaSBackupQuotaRoutes(group fiber.Router, svc *service.Services) {
 			return err
 		}
 
-		tenantDB, tErr := svc.DBManager.GetTenantDB(tenant.Code)
-		if tErr != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "İşletme veritabanı açılamadı: "+tErr.Error())
-		}
-		if tenantDB.Dialector.Name() == "postgres" {
-			return fiber.NewError(fiber.StatusNotImplemented, "PostgreSQL modunda yedekleme işlemleri pg_dump aracılığıyla yapılmalıdır.")
-		}
-
-		// Flush WAL journal
-		_ = tenantDB.Exec("PRAGMA wal_checkpoint(TRUNCATE);").Error
-
-		ts := time.Now().Format("20060102_150405")
-		safeCode := strings.Map(func(r rune) rune {
-			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-				return r
-			}
-			return '_'
-		}, tenant.Code)
-		backupFileName := fmt.Sprintf("%s_backup_%s.bak", safeCode, ts)
-		backupFilePath := filepath.Join(backupsDir, backupFileName)
-		absBackupsDir, _ := filepath.Abs(backupsDir)
-		absTarget, _ := filepath.Abs(backupFilePath)
-		if absBackupsDir != "" && !strings.HasPrefix(absTarget, absBackupsDir+string(filepath.Separator)) {
-			return fiber.NewError(fiber.StatusBadRequest, "Geçersiz yedek dosya yolu.")
-		}
-
-		// 1. Attempt atomic SQLite VACUUM INTO (escape single quotes safely)
-		escapedBackupPath := strings.ReplaceAll(strings.ReplaceAll(backupFilePath, "\\", "/"), "'", "''")
-		vacErr := tenantDB.Exec(fmt.Sprintf("VACUUM INTO '%s';", escapedBackupPath)).Error
-		if vacErr != nil {
-			// Fallback: Copy original tenant db file directly
-			srcPath := svc.DBManager.GetTenantDBPath(tenant.Code)
-			if cErr := copyFile(srcPath, backupFilePath); cErr != nil {
-				return fiber.NewError(fiber.StatusInternalServerError, "Yedek dosyası oluşturulamadı: "+cErr.Error())
-			}
-		}
-
-		// Calculate file size and SHA256 checksum
-		fileInfo, sErr := os.Stat(backupFilePath)
-		if sErr != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "Yedek dosyası okunamadı: "+sErr.Error())
-		}
-		fileSizeBytes := fileInfo.Size()
-		fileSizeMB := round2(float64(fileSizeBytes) / (1024 * 1024))
-
-		checksumHex := computeFileSHA256(backupFilePath)
-
-		backupRecord := models.TenantBackup{
-			TenantCode:     tenant.Code,
-			BackupName:     backupFileName,
-			FilePath:       backupFilePath,
-			FileSizeBytes:  fileSizeBytes,
-			FileSizeMB:     fileSizeMB,
-			ChecksumSHA256: &checksumHex,
-			BackupType:     "manual",
-			Status:         "completed",
-			CreatedBy:      "master_admin",
-		}
-
-		if err := mdb.Create(&backupRecord).Error; err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, "Yedek kaydı veritabanına yazılamadı: "+err.Error())
+		backupRecord, bErr := CreateTenantBackupSnapshot(svc, tenant, "backup")
+		if bErr != nil {
+			return bErr
 		}
 
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{

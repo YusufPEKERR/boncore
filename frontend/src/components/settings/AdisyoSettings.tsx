@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { sound } from '../../services/sound';
 import { api } from '../../services/api';
-import { localHardware, sanitizePrinterConfigs } from '../../services/localHardware';
+import { localHardware, sanitizePrinterConfigs, applyServerPrinterConfigs, isMatchingPrinterTarget } from '../../services/localHardware';
 import { PaymentMethodConfig, PrinterConfig } from '../../types';
 import { ReceiptDesignSettings, ReceiptDesignConfig, defaultReceiptDesign } from './ReceiptDesignSettings';
 import { PrinterSettingsModal } from './PrinterSettingsModal';
@@ -200,14 +200,7 @@ export const AdisyoSettings: React.FC<AdisyoSettingsProps> = ({ onSettingsUpdate
   }, [terminalsList]);
 
   const isMatchingPrinterConfig = (c: PrinterConfig, qualifiedKey?: string, plainName?: string): boolean => {
-    const key = (qualifiedKey || '').trim();
-    const name = (plainName || (key.includes('::') ? key.split('::')[1] : key)).trim();
-    const cTarget = (c.target_printer || '').trim();
-    const cPlain = cTarget.includes('::') ? cTarget.split('::')[1] : cTarget;
-
-    if (key && (cTarget === key || c.id === key)) return true;
-    if (name && cPlain && cPlain.toLowerCase() === name.toLowerCase()) return true;
-    return false;
+    return isMatchingPrinterTarget(c, qualifiedKey, plainName);
   };
 
   const handleOpenPrinterConfig = (qualifiedKey?: string, displayName?: string) => {
@@ -296,7 +289,15 @@ export const AdisyoSettings: React.FC<AdisyoSettingsProps> = ({ onSettingsUpdate
   const handleTogglePrinter = async (qualifiedKey: string, plainName?: string) => {
     sound.beep();
     const existingCfg = printerConfigs.find(c => isMatchingPrinterConfig(c, qualifiedKey, plainName));
-    const isCurrentlySelected = selectedPrinters.includes(qualifiedKey) || (plainName ? selectedPrinters.includes(plainName) : false);
+    const hasExistingActiveRole = Boolean(
+      existingCfg && (
+        existingCfg.printer_types?.adisyon ||
+        (existingCfg.kitchen_groups?.length || 0) > 0 ||
+        existingCfg.printer_types?.courier ||
+        existingCfg.printer_types?.abiyer
+      )
+    );
+    const isCurrentlySelected = existingCfg ? hasExistingActiveRole : selectedPrinters.includes(qualifiedKey);
 
     if (isCurrentlySelected) {
       // Seçimi kaldır: Bu yazıcının aktif görevlerini kapat
@@ -599,21 +600,9 @@ export const AdisyoSettings: React.FC<AdisyoSettingsProps> = ({ onSettingsUpdate
         }
 
         if (data.printer_configs && Array.isArray(data.printer_configs)) {
-          const cleanConfigs = sanitizePrinterConfigs(data.printer_configs);
+          const cleanConfigs = applyServerPrinterConfigs(data.printer_configs);
           setPrinterConfigs(cleanConfigs);
-          localStorage.setItem('boncore_printer_configs', JSON.stringify(cleanConfigs));
-          const activeTargets = cleanConfigs
-            .filter(c =>
-              c.target_printer && (
-                c.printer_types?.adisyon ||
-                (c.kitchen_groups && c.kitchen_groups.length > 0) ||
-                c.printer_types?.courier ||
-                c.printer_types?.abiyer
-              )
-            )
-            .map(c => c.target_printer);
-          localHardware.setSelectedPrinters(activeTargets);
-          setSelectedPrinters(activeTargets);
+          setSelectedPrinters(localHardware.getSelectedPrinters());
         }
       }
     } catch (err) {
@@ -2184,7 +2173,7 @@ export const AdisyoSettings: React.FC<AdisyoSettingsProps> = ({ onSettingsUpdate
 
                     return groupedTerminals.map((term) => {
                       const ipAddr = term.local_ip || term.id;
-                      const showVirtualForTerm = Boolean(showVirtualPrintersByTerminal[term.id]);
+                      const showVirtualForTerm = showVirtualPrintersByTerminal[term.id] ?? true;
                       // Bu kasadaki yazıcıları isme göre alfabetik sırala (Fiziksel termal yazıcılar üstte, sanal yazıcılar altta)
                       const allPrinters = [...(term.printers || [])].sort((a, b) => {
                         const va = isVirtualPrinter(a);
@@ -2280,7 +2269,7 @@ export const AdisyoSettings: React.FC<AdisyoSettingsProps> = ({ onSettingsUpdate
                               );
                               const isSelected = printerCfg
                                 ? hasActiveRole
-                                : (selectedPrinters.includes(qualifiedKey) || selectedPrinters.includes(prName));
+                                : selectedPrinters.includes(qualifiedKey);
 
                               return (
                                 <div

@@ -1097,7 +1097,7 @@ export const App: React.FC = () => {
       {/* Main View Area */}
       <main className="flex-1 flex flex-col overflow-y-auto overflow-x-hidden relative min-h-0 w-full overscroll-contain safari9-main-fill">
         {stockApprovalAlerts.length > 0 && (
-          <div className="bg-amber-50 dark:bg-amber-950/80 border-b border-amber-300 dark:border-amber-700 px-3 sm:px-5 py-2.5 flex flex-col gap-2 z-30 shrink-0 shadow-sm">
+          <div className="bg-amber-50 dark:bg-amber-950/80 border-b border-amber-300 dark:border-amber-700 px-3 sm:px-5 py-2.5 flex flex-col gap-2 z-30 shrink-0 shadow-sm print:hidden">
             {stockApprovalAlerts.map((sa) => (
               <div
                 key={sa.item_id}
@@ -1322,7 +1322,7 @@ export const App: React.FC = () => {
       </main>
 
       {/* Mobile Bottom Navigation Bar (Visible on phones < md) */}
-      <nav className="md:hidden h-14 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-around px-1 shrink-0 z-30 select-none">
+      <nav className="md:hidden h-14 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-around px-1 shrink-0 z-30 select-none print:hidden">
         {canTab('tables') && (
           <>
             <button
@@ -1392,7 +1392,7 @@ export const App: React.FC = () => {
       </nav>
 
       {/* Toast Notifications (Top-right on mobile, bottom-right on desktop, tap to dismiss) */}
-      <div className="fixed top-16 md:top-auto md:bottom-4 right-3 md:right-4 z-50 flex flex-col gap-2 pointer-events-none">
+      <div className="fixed top-16 md:top-auto md:bottom-4 right-3 md:right-4 z-50 flex flex-col gap-2 pointer-events-none print:hidden">
         {toasts.map((t) => (
           <div
             key={t.id}

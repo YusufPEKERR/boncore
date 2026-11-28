@@ -44,15 +44,16 @@ export const printThermalSlipById = (
   const fontSize = resolvedWidth === '58mm' ? '10px' : '11px';
   const padding = resolvedWidth === '58mm' ? '4px 6px' : '8px 10px';
 
-  // Gizli bir iframe oluştur
+  // Offscreen iframe oluştur (0x0 + visibility:hidden bazı tarayıcılarda boş sayfa üretebilir)
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.left = '-9999px';
+  iframe.style.top = '0';
+  iframe.style.width = maxWidth;
+  iframe.style.height = '800px';
   iframe.style.border = '0';
-  iframe.style.visibility = 'hidden';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
   document.body.appendChild(iframe);
 
   const doc = iframe.contentWindow?.document;
@@ -99,16 +100,39 @@ export const printThermalSlipById = (
           .no-print, button, svg {
             display: none !important;
           }
+          .space-y-1 > * + * { margin-top: 4px; }
           .text-center { text-align: center; }
           .text-right { text-align: right; }
           .font-bold { font-weight: bold; }
+          .font-semibold { font-weight: 600; }
           .font-black { font-weight: 900; }
+          .font-mono, .font-thermal { font-family: 'Courier New', Courier, Consolas, Monaco, monospace; }
+          .text-xs { font-size: ${fontSize}; }
+          .text-sm { font-size: ${resolvedWidth === '58mm' ? '11px' : '12px'}; }
+          .text-\\[11px\\] { font-size: ${resolvedWidth === '58mm' ? '10px' : '11px'}; }
+          .text-\\[10px\\] { font-size: ${resolvedWidth === '58mm' ? '9px' : '10px'}; }
+          .text-\\[9px\\] { font-size: 9px; }
+          .tracking-widest { letter-spacing: 0.06em; }
+          .tracking-wider { letter-spacing: 0.04em; }
+          .py-1 { padding-top: 3px; padding-bottom: 3px; }
+          .py-0\\.5 { padding-top: 2px; padding-bottom: 2px; }
+          .pt-0\\.5 { padding-top: 2px; }
+          .pt-1 { padding-top: 4px; }
+          .pt-2 { padding-top: 6px; }
+          .pb-2 { padding-bottom: 6px; }
+          .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+          .max-w-\\[180px\\] { max-width: ${resolvedWidth === '58mm' ? '110px' : '165px'}; }
           .flex {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 6px;
           }
-          .border-b, .border-t, .border-dashed {
+          .justify-between { justify-content: space-between; }
+          .border-t { border-top: 1px dashed #000000; }
+          .border-b { border-bottom: 1px dashed #000000; }
+          .border-y { border-top: 1px dashed #000000; border-bottom: 1px dashed #000000; }
+          .border-b, .border-t, .border-y, .border-dashed {
             border-color: #000000 !important;
           }
           hr {
@@ -132,6 +156,21 @@ export const printThermalSlipById = (
       iframe.contentWindow?.print();
     } catch (e) {
       console.warn('Iframe print failed, falling back to window.print', e);
+      document.body.classList.add('thermal-print-mode');
+      let overrideStyle = document.getElementById('boncore-thermal-print-page-override') as HTMLStyleElement | null;
+      if (!overrideStyle) {
+        overrideStyle = document.createElement('style');
+        overrideStyle.id = 'boncore-thermal-print-page-override';
+        document.head.appendChild(overrideStyle);
+      }
+      overrideStyle.textContent = `@page { size: ${pageSize}; margin: 0; }`;
+      const cleanup = () => {
+        document.body.classList.remove('thermal-print-mode');
+        document.getElementById('boncore-thermal-print-page-override')?.remove();
+        window.removeEventListener('afterprint', cleanup);
+      };
+      window.addEventListener('afterprint', cleanup);
+      setTimeout(cleanup, 60000);
       window.print();
     } finally {
       setTimeout(() => {
@@ -141,4 +180,42 @@ export const printThermalSlipById = (
       }, 1500);
     }
   }, 300);
+};
+
+/**
+ * Standart A4 Rapor Yazdırma Yardımcısı
+ * Sayfanın @page boyutunu (Dikey veya Yatay A4) ayarlar ve yalnızca rapor içeriğini yazdırır.
+ */
+export const printA4Report = (options?: { landscape?: boolean; title?: string }) => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+  const landscape = Boolean(options?.landscape);
+  const originalTitle = document.title;
+  if (options?.title) {
+    document.title = options.title;
+  }
+
+  document.body.classList.remove('qr-print-mode', 'thermal-print-mode');
+
+  let overrideStyle = document.getElementById('boncore-report-print-page-override') as HTMLStyleElement | null;
+  if (!overrideStyle) {
+    overrideStyle = document.createElement('style');
+    overrideStyle.id = 'boncore-report-print-page-override';
+    document.head.appendChild(overrideStyle);
+  }
+  overrideStyle.textContent = `@page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: ${landscape ? '8mm' : '10mm'}; }`;
+
+  const cleanup = () => {
+    document.getElementById('boncore-report-print-page-override')?.remove();
+    if (options?.title) {
+      document.title = originalTitle;
+    }
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(cleanup, 60000);
+
+  requestAnimationFrame(() => {
+    window.print();
+  });
 };

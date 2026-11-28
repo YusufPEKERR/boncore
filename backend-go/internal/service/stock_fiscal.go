@@ -143,6 +143,9 @@ func CalculateBOMStock(prodName string, recipes []models.Recipe) (float64, []map
 // direct ingredient card, or allow_negative_stock), its current available stock (allowing
 // negative values when AllowNegStock is enabled), whether it uses a BOM recipe, and missing ingredients.
 func GetProductAvailableStock(tx *gorm.DB, prod models.Product) (bool, float64, bool, []map[string]interface{}) {
+	if !prod.IsStockTracked() {
+		return false, -1.0, false, nil
+	}
 	if len(prod.Recipes) == 0 && tx != nil && prod.ID > 0 {
 		_ = tx.Preload("Ingredient").Where("product_id = ?", prod.ID).Find(&prod.Recipes).Error
 	}
@@ -228,7 +231,7 @@ func ValidateBOMStockForItems(tx *gorm.DB, items []models.OrderItemInput) error 
 	for _, pid := range prodIDs {
 		totalQty := qtyByProd[pid]
 		prod, ok := prodsMap[pid]
-		if !ok || len(prod.Recipes) == 0 || prod.AllowNegStock {
+		if !ok || !prod.IsStockTracked() || len(prod.Recipes) == 0 || prod.AllowNegStock {
 			continue
 		}
 
@@ -316,13 +319,16 @@ func DeductOrderIngredients(tx *gorm.DB, productID int, quantity float64, orderN
 		warehouseID = 2
 	}
 
+	var prod models.Product
+	hasProd := tx.First(&prod, productID).Error == nil
+	if hasProd && !prod.IsStockTracked() {
+		return nil
+	}
+
 	var recipes []models.Recipe
 	if err := tx.Where("product_id = ?", productID).Order("ingredient_id ASC").Find(&recipes).Error; err != nil {
 		return err
 	}
-
-	var prod models.Product
-	hasProd := tx.First(&prod, productID).Error == nil
 
 	if len(recipes) == 0 {
 		if hasProd && strings.TrimSpace(prod.Name) != "" {
@@ -444,13 +450,16 @@ func RestoreOrderIngredients(tx *gorm.DB, productID int, quantity float64, order
 		warehouseID = 2
 	}
 
+	var prod models.Product
+	hasProd := tx.First(&prod, productID).Error == nil
+	if hasProd && !prod.IsStockTracked() {
+		return nil
+	}
+
 	var recipes []models.Recipe
 	if err := tx.Where("product_id = ?", productID).Order("ingredient_id ASC").Find(&recipes).Error; err != nil {
 		return err
 	}
-
-	var prod models.Product
-	hasProd := tx.First(&prod, productID).Error == nil
 
 	if len(recipes) == 0 {
 		if hasProd && strings.TrimSpace(prod.Name) != "" {

@@ -65,9 +65,9 @@ export const MasterLoginView: React.FC<MasterLoginViewProps> = ({
   return (
     <div className={`master-admin-root ${theme === 'light' ? 'saas-white-theme bg-slate-50 text-slate-900' : 'bg-slate-950 text-slate-100'} min-h-screen w-full flex items-center justify-center p-4 font-sans relative overflow-hidden select-none transition-colors duration-200`}>
       
-      {/* Cyberpunk Radial Glows */}
+      {/* Carbon Ambient Glows */}
       <div className="absolute -top-40 -left-40 w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl pointer-events-none" />
-      <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-blue-600/15 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-zinc-700/20 rounded-full blur-3xl pointer-events-none" />
 
       <div className="relative z-10 w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 transition-colors duration-200">
         

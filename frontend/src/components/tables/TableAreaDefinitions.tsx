@@ -39,6 +39,16 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
   const [isAddAreaModalOpen, setIsAddAreaModalOpen] = useState<boolean>(false);
   const [editingArea, setEditingArea] = useState<Area | null>(null);
   const [areaNameInput, setAreaNameInput] = useState<string>('');
+  const [areaMobileColsInput, setAreaMobileColsInput] = useState<number>(2);
+  const [areaTableFlowInput, setAreaTableFlowInput] = useState<'horizontal' | 'vertical'>('horizontal');
+  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const [isAddTableModalOpen, setIsAddTableModalOpen] = useState<boolean>(false);
   const [editingTable, setEditingTable] = useState<Table | null>(null);
@@ -240,6 +250,8 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
   const handleOpenAddArea = () => {
     setEditingArea(null);
     setAreaNameInput('');
+    setAreaMobileColsInput(2);
+    setAreaTableFlowInput('horizontal');
     setIsAddAreaModalOpen(true);
   };
 
@@ -247,6 +259,8 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
     e.stopPropagation();
     setEditingArea(a);
     setAreaNameInput(a.name);
+    setAreaMobileColsInput(Math.min(5, Math.max(1, Number(a.mobile_columns || 2))));
+    setAreaTableFlowInput(a.table_flow === 'vertical' ? 'vertical' : 'horizontal');
     setIsAddAreaModalOpen(true);
   };
 
@@ -256,16 +270,41 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
     sound.beep();
     try {
       if (editingArea) {
-        await api.updateArea(editingArea.id, areaNameInput);
+        await api.updateArea(editingArea.id, areaNameInput, editingArea.order_index, areaMobileColsInput, areaTableFlowInput);
         showToast('Bölge başarıyla güncellendi.', 'success');
       } else {
-        await api.createArea(areaNameInput, areas.length);
+        await api.createArea(areaNameInput, areas.length, areaMobileColsInput, areaTableFlowInput);
         showToast('Yeni bölge başarıyla oluşturuldu.', 'success');
       }
       onRefreshAreas();
       setIsAddAreaModalOpen(false);
     } catch (err: any) {
       showToast(err.message || 'Bölge kaydedilemedi.', 'error');
+      sound.warning();
+    }
+  };
+
+  const handleChangeAreaMobileColumns = async (area: Area, cols: number) => {
+    const safeCols = Math.min(5, Math.max(1, cols));
+    sound.beep();
+    try {
+      await api.updateArea(area.id, area.name, area.order_index, safeCols, area.table_flow === 'vertical' ? 'vertical' : 'horizontal');
+      showToast(`"${area.name}" telefondaki sütun sayısı ${safeCols} olarak güncellendi.`, 'success');
+      onRefreshAreas();
+    } catch (err: any) {
+      showToast(err.message || 'Mobil sütun sayısı güncellenemedi.', 'error');
+      sound.warning();
+    }
+  };
+
+  const handleChangeAreaTableFlow = async (area: Area, flow: 'horizontal' | 'vertical') => {
+    sound.beep();
+    try {
+      await api.updateArea(area.id, area.name, area.order_index, Math.min(5, Math.max(1, Number(area.mobile_columns || 2))), flow);
+      showToast(`"${area.name}" masa dizilimi "${flow === 'vertical' ? 'Dikey (Sütun Sütun)' : 'Yatay (Satır Satır)'}" olarak güncellendi.`, 'success');
+      onRefreshAreas();
+    } catch (err: any) {
+      showToast(err.message || 'Masa dizilim yönü güncellenemedi.', 'error');
       sound.warning();
     }
   };
@@ -534,6 +573,9 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
                       <span>{area.name}</span>
                       <span className="text-[10px] text-slate-400 font-normal">({area.tables?.length || 0})</span>
                     </div>
+                    <div className="text-[10px] text-slate-400 font-semibold">
+                      Telefon: {Math.min(5, Math.max(1, Number(area.mobile_columns || 2)))} sütun • {area.table_flow === 'vertical' ? 'Dikey ↓' : 'Yatay →'}
+                    </div>
                   </div>
                 </div>
 
@@ -625,6 +667,61 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
             </button>
           </div>
 
+          {/* Mobile Columns & Flow Direction Per Area Quick Selectors */}
+          {currentArea && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700" title="Telefonda bu bölgedeki masaların yan yana kaç sütun gösterileceği">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap">Telefon Sütun:</span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map((col) => {
+                    const activeCols = Math.min(5, Math.max(1, Number(currentArea.mobile_columns || 2)));
+                    const isSelected = activeCols === col;
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => handleChangeAreaMobileColumns(currentArea, col)}
+                        className={`w-6 h-6 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#338d35] text-white shadow-xs'
+                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {col}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700" title="Masaların soldan sağa (Yatay) mı yoksa yukarıdan aşağı (Dikey) mı sıralanacağı">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-1.5 whitespace-nowrap">Sıra Yönü:</span>
+                <button
+                  type="button"
+                  onClick={() => handleChangeAreaTableFlow(currentArea, 'horizontal')}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                    currentArea.table_flow !== 'vertical'
+                      ? 'bg-[#338d35] text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  Yatay →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChangeAreaTableFlow(currentArea, 'vertical')}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                    currentArea.table_flow === 'vertical'
+                      ? 'bg-[#338d35] text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  Dikey ↓
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {viewMode === 'kroki' && (
               <>
@@ -670,8 +767,15 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
         </div>
 
         {/* VIEW 1: GRID MODE WITH REORDERING & QUICK MOVE */}
-        {viewMode === 'grid' && (
-          <div className="flex-1 overflow-y-auto p-3 sm:p-6 pb-28 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3 sm:gap-4 content-start">
+        {viewMode === 'grid' && (() => {
+          const adminCols = viewportWidth >= 1280 ? 6 : viewportWidth >= 1024 ? 4 : viewportWidth >= 640 ? 3 : 2;
+          const isVertical = currentArea?.table_flow === 'vertical' && displayedTables.length > 0;
+          const adminRows = Math.max(1, Math.ceil(displayedTables.length / adminCols));
+          return (
+          <div
+            style={isVertical ? { gridAutoFlow: 'column', gridTemplateRows: `repeat(${adminRows}, minmax(0, auto))` } : undefined}
+            className="flex-1 overflow-y-auto p-3 sm:p-6 pb-28 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3 sm:gap-4 content-start"
+          >
             {displayedTables.map((t, idx) => (
               <div
                 key={t.id}
@@ -761,7 +865,8 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* VIEW 2: KROKI / VISUAL FLOOR PLAN EDITOR */}
         {viewMode === 'kroki' && (
@@ -854,6 +959,52 @@ export const TableAreaDefinitions: React.FC<TableAreaDefinitionsProps> = ({
                   required
                   className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-slate-900 dark:text-white uppercase font-bold"
                 />
+              </div>
+
+              <div>
+                <label className="text-slate-500 block mb-1">Telefonda Masa Sütun Sayısı:</label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[1, 2, 3, 4, 5].map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => { sound.beep(); setAreaMobileColsInput(col); }}
+                      className={`py-2 rounded-xl border text-xs font-black transition cursor-pointer ${
+                        areaMobileColsInput === col
+                          ? 'bg-[#338d35] border-[#338d35] text-white shadow-sm'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {col}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Telefon dikey modda bu bölgede yan yana {areaMobileColsInput} masa gösterilir.
+                </p>
+              </div>
+
+              <div>
+                <label className="text-slate-500 block mb-1">Masa Sıralama Yönü:</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {[
+                    { id: 'horizontal' as const, label: 'Yatay (Satır Satır →)' },
+                    { id: 'vertical' as const, label: 'Dikey (Sütun Sütun ↓)' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => { sound.beep(); setAreaTableFlowInput(opt.id); }}
+                      className={`py-2 px-2 rounded-xl border text-[11px] font-black transition cursor-pointer ${
+                        areaTableFlowInput === opt.id
+                          ? 'bg-[#338d35] border-[#338d35] text-white shadow-sm'
+                          : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="flex gap-2 pt-2">
                 <button

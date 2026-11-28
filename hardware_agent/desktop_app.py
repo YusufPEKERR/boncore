@@ -2436,15 +2436,19 @@ class BonCoreHardwareDesktopApp:
 
     def _execute_bridge_command(self, poll_data):
         sess = None
+        rc = self.cfg.get("restaurant_code", "").strip()
+        headers = None
+        req_id = poll_data.get("req_id")
         try:
             sess = self._create_http_session()
-            rc = self.cfg.get("restaurant_code", "").strip()
             headers = self._build_agent_headers()
             req_id = poll_data["req_id"]
-            action = poll_data.get("action", "read_weight")
+            action = poll_data.get("action") or "read_weight"
             target_ip = poll_data.get("ip") or self.cfg.get("scale_default_ip", "192.168.1.150")
-            target_port = int(poll_data.get("port") or self.cfg.get("scale_default_port", 2004))
-            timeout = float(poll_data.get("timeout", 2.5))
+            raw_port = poll_data.get("port")
+            target_port = int(raw_port) if raw_port not in (None, "") else int(self.cfg.get("scale_default_port", 2004))
+            raw_timeout = poll_data.get("timeout")
+            timeout = float(raw_timeout) if raw_timeout not in (None, "") else 2.5
 
             res = None
             if action == "read_weight":
@@ -2468,8 +2472,8 @@ class BonCoreHardwareDesktopApp:
                     res["restaurant_code"] = rc
 
             elif action == "print_receipt":
-                target_printers = poll_data.get("printers", [])
-                raw_text = poll_data.get("raw_text", "")
+                target_printers = poll_data.get("printers") or []
+                raw_text = poll_data.get("raw_text") or ""
                 results = []
                 for pr_name in target_printers:
                     ok = print_slip_to_printer(pr_name, raw_text)
@@ -2493,8 +2497,26 @@ class BonCoreHardwareDesktopApp:
                     headers=headers,
                     timeout=(4.0, 6.0)
                 )
-        except Exception:
-            pass
+        except Exception as ex:
+            if sess is not None and req_id:
+                try:
+                    err_res = {
+                        "req_id": req_id,
+                        "success": False,
+                        "error": f"Köprü yazdırma hatası: {ex}",
+                    }
+                    if rc:
+                        err_res["restaurant_code"] = rc
+                    self._request_with_reconnect(
+                        [sess],
+                        "POST",
+                        "/api/scale/agent/report",
+                        json=err_res,
+                        headers=headers or self._build_agent_headers(),
+                        timeout=(3.0, 5.0)
+                    )
+                except Exception:
+                    pass
         finally:
             if sess:
                 try:

@@ -9,6 +9,7 @@ import { api } from '../../services/api';
 import { sound } from '../../services/sound';
 import { useWebSocket } from '../../services/websocket';
 import { buildCsvContent, downloadCsv } from '../../utils/csv';
+import { printA4Report } from '../../utils/printReceipt';
 
 interface ProductSalesItem {
   product_id: number;
@@ -215,7 +216,10 @@ export const ProductSalesReport: React.FC = () => {
 
   const printReport = () => {
     sound.beep();
-    window.print();
+    printA4Report({
+      landscape: true,
+      title: `BonCore - Ürün Satış Raporu (${new Date().toLocaleDateString('tr-TR')})`
+    });
   };
 
   const getStationLabel = (st: string) => {
@@ -231,25 +235,38 @@ export const ProductSalesReport: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-full h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 p-4 md:p-6 pb-28 space-y-6">
+    <div className="printable-report-root flex-1 flex flex-col min-h-full h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 p-4 md:p-6 pb-28 space-y-6">
       {/* Toast Notice */}
       {refreshNotice && (
-        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg font-bold text-xs flex items-center gap-2 animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg font-bold text-xs flex items-center gap-2 animate-bounce print:hidden">
           <CheckCircle2 className="w-4 h-4" />
           <span>{refreshNotice}</span>
         </div>
       )}
 
+      {/* Print-Only Header Summary */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-2 mb-2 text-xs text-slate-700">
+        <div>
+          <span className="font-black text-slate-900 uppercase">
+            {localStorage.getItem('boncore_active_restaurant_name') || localStorage.getItem('boncore_restaurant_name') || 'BONCORE POS'}
+          </span>
+          <span className="mx-2">•</span>
+          <span>Tarih: {dateRange === 'custom' && startDate && endDate ? `${startDate} / ${endDate}` : dateRange === 'all' ? 'Tüm Zamanlar' : dateRange === 'today' ? 'Bugün' : dateRange === 'yesterday' ? 'Dün' : dateRange === 'week' ? 'Son 7 Gün' : 'Son 30 Gün'}</span>
+          {selectedStation !== 'all' && <span> • İstasyon: {getStationLabel(selectedStation)}</span>}
+        </div>
+        <div>Yazdırma: {new Date().toLocaleString('tr-TR')}</div>
+      </div>
+
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1 print:hidden">
             <span>Raporlar</span>
             <ChevronRight className="w-3.5 h-3.5" />
             <span className="text-brand-600 font-bold">Ürün Satış Raporu</span>
           </div>
           <h1 className="text-xl md:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
-            <ShoppingBag className="w-6 h-6 text-brand-600" />
+            <ShoppingBag className="w-6 h-6 text-brand-600 print:hidden" />
             Ürün Satış Raporu
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -258,7 +275,7 @@ export const ProductSalesReport: React.FC = () => {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap print:hidden">
           <button
             onClick={() => {
               sound.beep();
@@ -290,7 +307,7 @@ export const ProductSalesReport: React.FC = () => {
       </div>
 
       {/* Filter Row */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3 print:hidden">
         {/* Date presets */}
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">

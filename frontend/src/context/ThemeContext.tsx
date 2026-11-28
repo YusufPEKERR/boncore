@@ -27,9 +27,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (theme === 'dark') {
       root.classList.add('dark');
       root.classList.remove('light');
+      root.style.backgroundColor = '#070708';
     } else {
       root.classList.remove('dark');
       root.classList.add('light');
+      root.style.backgroundColor = '';
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#070708' : '#338d35');
     }
     try {
       localStorage.setItem('boncore_theme', theme);

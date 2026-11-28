@@ -8,6 +8,20 @@ export default {
   theme: {
     extend: {
       colors: {
+        slate: {
+          50: '#fafafa',
+          100: '#f4f4f5',
+          200: '#e4e4e7',
+          300: '#d4d4d8',
+          400: '#a1a1aa',
+          500: '#71717a',
+          600: '#52525b',
+          700: '#2f2f32',
+          800: '#1c1c1e',
+          850: '#161618',
+          900: '#111113',
+          950: '#070708',
+        },
         brand: {
           50: '#edf7ed',
           100: '#d7ebd8',
@@ -26,9 +40,9 @@ export default {
           dark: '#0a1d0b',
         },
         pos: {
-          bg: '#0f172a',
-          card: '#1e293b',
-          border: '#334155',
+          bg: '#111113',
+          card: '#1c1c1e',
+          border: '#2f2f32',
           accent: '#3b82f6',
           success: '#10b981',
           warning: '#f59e0b',

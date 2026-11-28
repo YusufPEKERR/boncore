@@ -23,23 +23,24 @@
 }
 
 .dark {
-  --color-canvas: #090d16;
-  --color-surface: #0f172a;
-  --color-surface-hover: #1e293b;
-  --color-surface-active: #334155;
-  --color-border: #1e293b;
-  --color-border-subtle: #0f172a;
-  --color-text-main: #f8fafc;
-  --color-text-muted: #94a3b8;
-  --color-text-faint: #64748b;
+  color-scheme: dark;
+  --color-canvas: #070708;
+  --color-surface: #111113;
+  --color-surface-hover: #1c1c1e;
+  --color-surface-active: #2a2a2d;
+  --color-border: #27272a;
+  --color-border-subtle: #18181a;
+  --color-text-main: #fafafa;
+  --color-text-muted: #a1a1aa;
+  --color-text-faint: #71717a;
   --color-primary: #3ea840;
   --color-primary-hover: #338d35;
-  --color-accent-navy: #1e293b;
+  --color-accent-navy: #27272a;
   --color-accent-green: #10b981;
   --color-accent-amber: #fbbf24;
   --color-accent-blue: #38bdf8;
-  --card-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
-  --card-shadow-hover: 0 12px 20px -4px rgba(0, 0, 0, 0.5), 0 4px 6px -4px rgba(0, 0, 0, 0.4);
+  --card-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.45), 0 2px 4px -2px rgba(0, 0, 0, 0.45);
+  --card-shadow-hover: 0 12px 20px -4px rgba(0, 0, 0, 0.65), 0 4px 6px -4px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
@@ -227,11 +228,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(161, 161, 170, 0.35);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
+  background: rgba(113, 113, 122, 0.65);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -565,57 +566,57 @@ html:not(.dark) .master-admin-root .fixed.bg-black\/75,
   backdrop-filter: blur(4px);
 }
 
-/* --- 2. DARK THEME (Pure Deep Slate) --- */
+/* --- 2. DARK THEME (Carbon Black & Neutral Charcoal) --- */
 html.dark .master-admin-root {
-  background-color: #020617 !important;
-  color: #f8fafc !important;
+  background-color: #070708 !important;
+  color: #fafafa !important;
 }
 
 html.dark .master-admin-root header {
-  background-color: #0f172a !important;
-  border-bottom-color: #1e293b !important;
+  background-color: #111113 !important;
+  border-bottom-color: #27272a !important;
 }
 
 html.dark .master-admin-root aside {
-  background-color: #0f172a !important;
-  border-right-color: #1e293b !important;
+  background-color: #111113 !important;
+  border-right-color: #27272a !important;
 }
 
 html.dark .master-admin-root [class*="bg-slate-900"] {
-  background-color: #0f172a !important;
-  border-color: #1e293b !important;
+  background-color: #111113 !important;
+  border-color: #27272a !important;
 }
 
 html.dark .master-admin-root [class*="bg-slate-850"] {
-  background-color: #131c2e !important;
-  border-color: #1e293b !important;
+  background-color: #161618 !important;
+  border-color: #27272a !important;
 }
 
 html.dark .master-admin-root [class*="bg-slate-800"] {
-  background-color: #1e293b !important;
-  border-color: #334155 !important;
+  background-color: #1c1c1e !important;
+  border-color: #2f2f32 !important;
 }
 
 html.dark .master-admin-root input,
 html.dark .master-admin-root select,
 html.dark .master-admin-root textarea {
-  background-color: #1e293b !important;
-  border-color: #334155 !important;
-  color: #f8fafc !important;
+  background-color: #1c1c1e !important;
+  border-color: #2f2f32 !important;
+  color: #fafafa !important;
 }
 
 html.dark .master-admin-root table thead {
-  background-color: #1e293b !important;
-  color: #94a3b8 !important;
-  border-bottom-color: #334155 !important;
+  background-color: #1c1c1e !important;
+  color: #a1a1aa !important;
+  border-bottom-color: #2f2f32 !important;
 }
 
 html.dark .master-admin-root table tr:hover {
-  background-color: rgba(30, 41, 59, 0.7) !important;
+  background-color: rgba(39, 39, 42, 0.7) !important;
 }
 
 html.dark .master-admin-root table td {
-  border-color: #1e293b !important;
+  border-color: #27272a !important;
 }
 
 /* Explicit High-Contrast Ticket Chat Bubble Rules (SaaS Light & Dark Themes) */
@@ -667,19 +668,19 @@ html.dark .master-admin-root table td {
 }
 
 .dark .ticket-bubble-tenant {
-  background-color: #1e293b !important;
-  border: 1px solid #334155 !important;
-  color: #f8fafc !important;
+  background-color: #1c1c1e !important;
+  border: 1px solid #2f2f32 !important;
+  color: #fafafa !important;
   box-shadow: none !important;
 }
 .dark .ticket-bubble-tenant .bubble-sender {
   color: #ffffff !important;
 }
 .dark .ticket-bubble-tenant .bubble-time {
-  color: #94a3b8 !important;
+  color: #a1a1aa !important;
 }
 .dark .ticket-bubble-tenant .bubble-text {
-  color: #f1f5f9 !important;
+  color: #e4e4e7 !important;
 }
 
 /* =========================================================
@@ -748,17 +749,17 @@ html.dark .master-admin-root table td {
     page-break-inside: avoid !important;
   }
 
-  /* 2) Standart Termal Fiş & Gün Sonu / X-Raporu Yazdırma Modu */
-  body:not(.qr-print-mode) * {
+  /* 2) Termal Fiş & Z/X Raporu Yazdırma Modu (yalnızca body.thermal-print-mode aktifken) */
+  body.thermal-print-mode * {
     visibility: hidden !important;
   }
 
-  body:not(.qr-print-mode) .printable-thermal-receipt,
-  body:not(.qr-print-mode) .printable-thermal-receipt * {
+  body.thermal-print-mode .printable-thermal-receipt,
+  body.thermal-print-mode .printable-thermal-receipt * {
     visibility: visible !important;
   }
 
-  body:not(.qr-print-mode) .printable-thermal-receipt {
+  body.thermal-print-mode .printable-thermal-receipt {
     position: fixed !important;
     left: 0 !important;
     top: 0 !important;
@@ -777,25 +778,125 @@ html.dark .master-admin-root table td {
     z-index: 999999 !important;
   }
 
-  body:not(.qr-print-mode) .printable-thermal-receipt [class*="text-"] {
+  body.thermal-print-mode .printable-thermal-receipt [class*="text-"] {
     color: #000000 !important;
   }
-  body:not(.qr-print-mode) .printable-thermal-receipt [class*="bg-"] {
+  body.thermal-print-mode .printable-thermal-receipt [class*="bg-"] {
     background-color: transparent !important;
   }
-  body:not(.qr-print-mode) .printable-thermal-receipt [class*="border-"] {
+  body.thermal-print-mode .printable-thermal-receipt [class*="border-"] {
     border-color: #000000 !important;
   }
 
+  /* 3) Standart A4 Rapor & Sayfa Yazdırma Modu */
+  html:has(body:not(.qr-print-mode):not(.thermal-print-mode)),
+  body:not(.qr-print-mode):not(.thermal-print-mode) {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) #root,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .safari9-app-shell,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .safari9-main-fill,
+  body:not(.qr-print-mode):not(.thermal-print-mode) main {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+    position: static !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root * {
+    overflow: visible !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .overflow-x-auto,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .overflow-y-auto,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .overflow-hidden {
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root [class*="min-w-["] {
+    min-width: 0 !important;
+  }
+
+  /* Dark mode aktifken yazdırmada okunaklı açık zemin + koyu metin */
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:bg-slate-900,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:bg-slate-950,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:bg-slate-800 {
+    background-color: #ffffff !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:text-white,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:text-slate-100,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:text-slate-200 {
+    color: #0f172a !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:border-slate-800,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .dark\:border-slate-700 {
+    border-color: #cbd5e1 !important;
+  }
+
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 10px !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root th,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root td {
+    padding: 5px 6px !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root thead {
+    display: table-header-group !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .shadow-sm,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .shadow-md,
+  body:not(.qr-print-mode):not(.thermal-print-mode) .printable-report-root .shadow-xs {
+    box-shadow: none !important;
+  }
+
   .no-print,
-  button,
-  .btn {
+  body.thermal-print-mode button,
+  body.thermal-print-mode .btn {
     display: none !important;
   }
 
   @page {
-    size: 80mm auto;
-    margin: 0;
+    size: A4 portrait;
+    margin: 10mm;
   }
 
   @page qrSheet {

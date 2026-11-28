@@ -228,7 +228,7 @@ export const QrMenuSimulator: React.FC<QrMenuSimulatorProps> = ({
     if (rem86 !== null && rem86 !== undefined && Number(rem86) + 1e-9 < requestedQty) {
       return true;
     }
-    const tracked = Boolean(
+    const tracked = product.track_stock !== false && Boolean(
       product.has_stock_tracking ||
         product.has_recipe ||
         (product.stock_quantity !== undefined && product.stock_quantity !== null)

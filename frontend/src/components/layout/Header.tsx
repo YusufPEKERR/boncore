@@ -113,7 +113,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-    <header className="h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-2 sm:px-3 md:px-4 flex items-center justify-between select-none z-30 shadow-sm transition-colors duration-200 overflow-hidden max-w-full">
+    <header className="h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-2 sm:px-3 md:px-4 flex items-center justify-between select-none z-30 shadow-sm transition-colors duration-200 overflow-hidden max-w-full print:hidden">
       {/* Left: Hamburger Menu Button + Brand + Title */}
       <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button

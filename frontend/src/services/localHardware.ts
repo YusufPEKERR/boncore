@@ -11,16 +11,70 @@ import { PrinterConfig } from '../types';
 
 const LOCAL_AGENT_URL = 'http://127.0.0.1:9099';
 
-const isVirtualPrinterName = (name: string): boolean => {
+export const isVirtualPrinterName = (name: string): boolean => {
   const low = (name || '').toLowerCase();
   return [
-    'microsoft print to pdf',
+    'pdf',
     'microsoft xps',
+    'xps',
     'onenote',
     'fax',
-    'anydesk printer',
+    'anydesk',
     'send to onenote'
   ].some(k => low.includes(k));
+};
+
+export const buildActiveTargetsFromConfigs = (configs: PrinterConfig[]): string[] => {
+  const active = configs
+    .filter(c =>
+      c.target_printer && (
+        c.printer_types?.adisyon ||
+        (c.kitchen_groups && c.kitchen_groups.length > 0) ||
+        c.printer_types?.courier ||
+        c.printer_types?.abiyer
+      )
+    )
+    .map(c => c.target_printer);
+  return Array.from(new Set(active));
+};
+
+let serverPrinterSyncPromise: Promise<PrinterConfig[]> | null = null;
+
+export const isMatchingPrinterTarget = (
+  c: { id?: string; name?: string; target_printer?: string },
+  qualifiedKey?: string,
+  plainName?: string
+): boolean => {
+  const key = (qualifiedKey || '').trim();
+  const cTarget = (c.target_printer || '').trim();
+  if (key && (cTarget === key || c.id === key)) return true;
+
+  const keyHasIp = key.includes('::');
+  const keyIp = keyHasIp ? key.split('::', 2)[0].trim() : '';
+  const keyPlain = (keyHasIp ? key.split('::', 2)[1] : (plainName || key)).trim().toLowerCase();
+
+  const cHasIp = cTarget.includes('::');
+  const cIp = cHasIp ? cTarget.split('::', 2)[0].trim() : '';
+  const cPlain = (cHasIp ? cTarget.split('::', 2)[1] : cTarget).trim().toLowerCase();
+
+  // Farklı IP/kasalara ait yazıcılar sırf adları aynı diye asla birbirini eşleştirmemeli
+  if (keyIp && cIp && keyIp !== cIp) {
+    return false;
+  }
+
+  return Boolean(keyPlain && cPlain && cPlain === keyPlain);
+};
+
+export const applyServerPrinterConfigs = (rawConfigs: any[]): PrinterConfig[] => {
+  const cleanConfigs = sanitizePrinterConfigs(rawConfigs);
+  try {
+    localStorage.setItem('boncore_printer_configs', JSON.stringify(cleanConfigs));
+    const activeTargets = buildActiveTargetsFromConfigs(cleanConfigs);
+    if (activeTargets.length > 0) {
+      localStorage.setItem('boncore_selected_printers', JSON.stringify(activeTargets));
+    }
+  } catch {}
+  return cleanConfigs;
 };
 
 /**
@@ -275,16 +329,7 @@ export const localHardware = {
       localStorage.setItem('boncore_printer_configs', JSON.stringify(sanitized));
 
       // Yalnızca aktif bir görevi (Adisyon, Kategori seçili Mutfak, Kurye veya Abiyer) olan yazıcıları seçili listesine ekle
-      const activeTargets = sanitized
-        .filter(c =>
-          c.target_printer && (
-            c.printer_types?.adisyon ||
-            (c.kitchen_groups && c.kitchen_groups.length > 0) ||
-            c.printer_types?.courier ||
-            c.printer_types?.abiyer
-          )
-        )
-        .map(c => c.target_printer);
+      const activeTargets = buildActiveTargetsFromConfigs(sanitized);
 
       this.setSelectedPrinters(activeTargets);
 
@@ -299,18 +344,173 @@ export const localHardware = {
   },
 
   /**
+   * Sunucudaki printer_configs ayarını bu cihazın yerel deposuna senkronize eder.
+   */
+  async syncPrinterConfigsFromServer(): Promise<PrinterConfig[]> {
+    if (serverPrinterSyncPromise) return serverPrinterSyncPromise;
+    serverPrinterSyncPromise = (async () => {
+      try {
+        const data = await api.getSettings();
+        if (data?.printer_configs && Array.isArray(data.printer_configs)) {
+          return applyServerPrinterConfigs(data.printer_configs);
+        }
+      } catch (err) {
+        console.warn('Yazıcı ayarları sunucudan alınamadı:', err);
+      } finally {
+        serverPrinterSyncPromise = null;
+      }
+      return this.getPrinterConfigs();
+    })();
+    return serverPrinterSyncPromise;
+  },
+
+  /**
+   * Verilen yazıcı anahtarının (ip::YazıcıAdı veya YazıcıAdı) çevrimiçi bir terminalde mevcut olup olmadığını kontrol eder.
+   */
+  isPrinterOnlineOnTerminals(prKey: string, terminals: any[]): boolean {
+    if (!prKey || !Array.isArray(terminals) || terminals.length === 0) return false;
+    const trimmed = prKey.trim();
+    const hasSep = trimmed.includes('::');
+    const targetIp = hasSep ? trimmed.split('::')[0].trim() : '';
+    const targetPr = (hasSep ? trimmed.split('::')[1] : trimmed).trim().toLowerCase();
+
+    if (targetIp) {
+      const exactTerm = terminals.find(
+        t => t.local_ip === targetIp || String(t.id || '').includes(targetIp.replace(/\./g, '_'))
+      );
+      if (!exactTerm || !exactTerm.is_online) {
+        return false;
+      }
+      const termPrs = ((exactTerm as any).printers || []).map((p: string) => p.toLowerCase().trim());
+      return termPrs.length === 0 || termPrs.some((p: string) => p === targetPr || p.includes(targetPr) || targetPr.includes(p));
+    }
+
+    return terminals.some(t => {
+      if (!t.is_online) return false;
+      const termPrs = ((t as any).printers || []).map((p: string) => p.toLowerCase().trim());
+      return termPrs.some((p: string) => p === targetPr || p.includes(targetPr) || targetPr.includes(p));
+    });
+  },
+
+  /**
+   * Çevrimiçi donanım köprüsü terminallerindeki tüm kullanılabilen (fiziksel + sanal) yazıcıları listeler.
+   */
+  getOnlinePrinters(terminals: any[]): string[] {
+    if (!Array.isArray(terminals) || terminals.length === 0) return [];
+    const list: string[] = [];
+    const seen = new Set<string>();
+    terminals.forEach(t => {
+      if (!t.is_online || !Array.isArray(t.printers)) return;
+      const ipAddr = t.local_ip || t.id;
+      t.printers.forEach((pName: string) => {
+        if (!pName) return;
+        const qualified = `${ipAddr}::${pName}`;
+        if (!seen.has(qualified)) {
+          seen.add(qualified);
+          list.push(qualified);
+        }
+      });
+    });
+    return list;
+  },
+
+  /**
+   * Seçilen yazıcıyı kalıcı olarak varsayılan Adisyon yazıcısı yapar ve sunucuya kaydeder.
+   */
+  async setPrinterAsDefaultAdisyon(targetKey: string): Promise<void> {
+    const cleanTarget = (targetKey || '').trim();
+    if (!cleanTarget) return;
+    const plainName = cleanTarget.includes('::') ? cleanTarget.split('::')[1].trim() : cleanTarget;
+    const configs = this.getPrinterConfigs();
+    let updated = configs.map(c => {
+      if (isMatchingPrinterTarget(c, cleanTarget, plainName)) {
+        return {
+          ...c,
+          target_printer: cleanTarget,
+          printer_types: { ...c.printer_types, adisyon: true }
+        };
+      }
+      return c;
+    });
+
+    const alreadyExists = updated.some(c => isMatchingPrinterTarget(c, cleanTarget, plainName));
+    if (!alreadyExists) {
+      updated = [
+        ...updated,
+        {
+          id: cleanTarget,
+          name: plainName,
+          target_printer: cleanTarget,
+          printer_types: { adisyon: true, kitchen: false, abiyer: false, courier: false },
+          revenue_center: { main_channel: true },
+          kitchen_groups: [],
+          settings: {
+            print_on_order_save: false,
+            print_on_integration_approved: false,
+            paper_width: '80mm',
+            line_width: 48,
+            copies: { table_order: 1, takeaway_order: 1, delivery_order: 1, post_payment: 1 },
+            assign_to_this_device: true
+          }
+        }
+      ];
+    }
+    await this.savePrinterConfigs(updated);
+  },
+
+  /**
+   * Adisyon / tahsilat fişi basımı için Termal Yazıcılar ayarındaki Adisyon seçili yazıcıları kontrol eder;
+   * erişim yoksa çevrimiçi tüm kullanılabilen (fiziksel + sanal) yazıcı havuzunu döndürür.
+   */
+  async resolveReceiptPrinters(): Promise<{
+    printers: string[];
+    usableOnlinePool: string[];
+    terminals: any[];
+  }> {
+    if (this.getPrinterConfigs().length === 0) {
+      await this.syncPrinterConfigsFromServer();
+    }
+    let terminals: any[] = [];
+    try {
+      const res = await this.getTerminals();
+      if (Array.isArray(res?.terminals)) {
+        terminals = res.terminals;
+      }
+    } catch {}
+
+    const usableOnlinePool = this.getOnlinePrinters(terminals);
+    const adisyonSelected = this.getAdisyonPrinterConfigs()
+      .map(c => c.target_printer)
+      .filter(Boolean);
+    const onlineAdisyon = Array.from(new Set<string>(adisyonSelected)).filter(p =>
+      this.isPrinterOnlineOnTerminals(p, terminals)
+    );
+
+    if (onlineAdisyon.length > 0) {
+      return { printers: onlineAdisyon, usableOnlinePool, terminals };
+    }
+    return { printers: [], usableOnlinePool, terminals };
+  },
+
+  /**
    * Adisyon fişi yazdıracak hedef yazıcı listesini döndürür.
    */
-  getAdisyonPrinters(): string[] {
+  getAdisyonPrinters(physicalOnly: boolean = false): string[] {
     const configs = this.getPrinterConfigs();
     const adisyonTargets = configs
       .filter(c => c.printer_types?.adisyon && c.target_printer)
       .map(c => c.target_printer);
 
     if (adisyonTargets.length > 0) {
-      return Array.from(new Set(adisyonTargets));
+      const unique = Array.from(new Set<string>(adisyonTargets));
+      if (physicalOnly) {
+        const physical = unique.filter(p => !isVirtualPrinterName(p));
+        return physical.length > 0 ? physical : [];
+      }
+      return unique;
     }
-    return this.getSelectedPrinters();
+    const selected = this.getSelectedPrinters();
+    return physicalOnly ? selected.filter(p => !isVirtualPrinterName(p)) : selected;
   },
 
   /**
@@ -335,11 +535,7 @@ export const localHardware = {
     }
     const cleanTarget = target.trim();
     const plainName = cleanTarget.includes('::') ? cleanTarget.split('::')[1].trim() : cleanTarget;
-    return configs.find(c => {
-      if (c.target_printer === cleanTarget || c.id === cleanTarget || c.name === cleanTarget) return true;
-      const cPlain = c.target_printer && c.target_printer.includes('::') ? c.target_printer.split('::')[1].trim() : c.target_printer;
-      return cPlain === plainName || c.name === plainName;
-    });
+    return configs.find(c => isMatchingPrinterTarget(c, cleanTarget, plainName));
   },
 
   /**
@@ -374,11 +570,11 @@ export const localHardware = {
 
     let found = false;
     const updated = configs.map(c => {
-      const cPlain = c.target_printer && c.target_printer.includes('::') ? c.target_printer.split('::')[1].trim() : c.target_printer;
-      if (c.target_printer === cleanTarget || c.id === cleanTarget || cPlain === plainName || c.name === plainName) {
+      if (isMatchingPrinterTarget(c, cleanTarget, plainName)) {
         found = true;
         return {
           ...c,
+          target_printer: cleanTarget,
           settings: {
             ...c.settings,
             paper_width: paperWidth,
@@ -415,11 +611,7 @@ export const localHardware = {
     const configs = this.getPrinterConfigs();
     if (!configs || configs.length === 0) return 1;
     const match = printerKey
-      ? configs.find((c) => {
-          const plain = printerKey.includes('::') ? printerKey.split('::')[1].trim() : printerKey;
-          const cPlain = c.target_printer && c.target_printer.includes('::') ? c.target_printer.split('::')[1].trim() : c.target_printer;
-          return c.target_printer === printerKey || c.id === printerKey || cPlain === plain || c.name === plain;
-        })
+      ? configs.find((c) => isMatchingPrinterTarget(c, printerKey))
       : configs[0];
     const rawCopies = Number(match?.settings?.copies?.post_payment ?? 1);
     if (!Number.isFinite(rawCopies) || rawCopies < 1) return 1;

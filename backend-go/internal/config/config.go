@@ -51,19 +51,7 @@ func Load() *Config {
 	}
 	secret := loadOrGenerateSecret(cwd)
 
-	masterPwd := strings.TrimSpace(os.Getenv("BONCORE_MASTER_PASSWORD"))
-	if masterPwd == "" {
-		if env == "production" {
-			log.Fatal("[FATAL] BONCORE_ENV=production iken BONCORE_MASTER_PASSWORD ortam değişkeni zorunludur.")
-		}
-		randBytes := make([]byte, 12)
-		if _, err := rand.Read(randBytes); err == nil {
-			masterPwd = hex.EncodeToString(randBytes)
-		} else {
-			masterPwd = "dev-ephemeral-master-password"
-		}
-		log.Printf("[DEV] BONCORE_MASTER_PASSWORD tanımlı değil; geçici geliştirme parolası oluşturuldu: %s", masterPwd)
-	}
+	masterPwd := loadOrGenerateMasterPassword(cwd, env)
 
 	return &Config{
 		Env:                 env,
@@ -91,38 +79,71 @@ func Load() *Config {
 	}
 }
 
+func persistedFileCandidates(cwd, fileName string) []string {
+	return []string{
+		filepath.Join(cwd, "..", "backend", fileName),
+		filepath.Join(cwd, "backend", fileName),
+		filepath.Join(cwd, fileName),
+	}
+}
+
+func readPersistedValue(cwd, fileName string) string {
+	for _, p := range persistedFileCandidates(cwd, fileName) {
+		if data, err := os.ReadFile(p); err == nil {
+			if trimmed := strings.TrimSpace(string(data)); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func persistValue(cwd, fileName, value string) {
+	persistPath := filepath.Join(cwd, fileName)
+	if _, statErr := os.Stat(filepath.Join(cwd, "..", "backend")); statErr == nil {
+		persistPath = filepath.Join(cwd, "..", "backend", fileName)
+	} else if _, statErr := os.Stat(filepath.Join(cwd, "backend")); statErr == nil {
+		persistPath = filepath.Join(cwd, "backend", fileName)
+	}
+	_ = os.WriteFile(persistPath, []byte(value), 0600)
+}
+
 func loadOrGenerateSecret(cwd string) []byte {
 	if envSecret := strings.TrimSpace(os.Getenv("BONCORE_SECRET_KEY")); envSecret != "" {
 		return []byte(envSecret)
 	}
-	candidates := []string{
-		filepath.Join(cwd, "..", "backend", ".auth_secret"),
-		filepath.Join(cwd, "backend", ".auth_secret"),
-		filepath.Join(cwd, ".auth_secret"),
-	}
-	for _, p := range candidates {
-		if data, err := os.ReadFile(p); err == nil {
-			trimmed := strings.TrimSpace(string(data))
-			if trimmed != "" {
-				return []byte(trimmed)
-			}
-		}
+	if persisted := readPersistedValue(cwd, ".auth_secret"); persisted != "" {
+		return []byte(persisted)
 	}
 	// Generate a cryptographically random secret and persist it to .auth_secret
 	// so tokens remain valid across server restarts without hardcoded secret keys.
 	randBytes := make([]byte, 32)
 	if _, err := rand.Read(randBytes); err == nil {
 		genSecret := hex.EncodeToString(randBytes)
-		persistPath := filepath.Join(cwd, ".auth_secret")
-		if _, statErr := os.Stat(filepath.Join(cwd, "..", "backend")); statErr == nil {
-			persistPath = filepath.Join(cwd, "..", "backend", ".auth_secret")
-		}
-		if wErr := os.WriteFile(persistPath, []byte(genSecret), 0600); wErr == nil {
-			return []byte(genSecret)
-		}
+		persistValue(cwd, ".auth_secret", genSecret)
 		return []byte(genSecret)
 	}
 	return []byte("boncore-ephemeral-secret-unavailable")
+}
+
+func loadOrGenerateMasterPassword(cwd, env string) string {
+	if envPwd := strings.TrimSpace(os.Getenv("BONCORE_MASTER_PASSWORD")); envPwd != "" {
+		return envPwd
+	}
+	if persisted := readPersistedValue(cwd, ".master_password"); persisted != "" {
+		return persisted
+	}
+	if env == "production" {
+		log.Fatal("[FATAL] BONCORE_ENV=production iken BONCORE_MASTER_PASSWORD ortam değişkeni zorunludur.")
+	}
+	randBytes := make([]byte, 12)
+	genPwd := "dev-ephemeral-master-password"
+	if _, err := rand.Read(randBytes); err == nil {
+		genPwd = hex.EncodeToString(randBytes)
+	}
+	persistValue(cwd, ".master_password", genPwd)
+	log.Printf("[DEV] BONCORE_MASTER_PASSWORD tanımlı değil; kalıcı geliştirme parolası oluşturuldu.")
+	return genPwd
 }
 
 func getEnv(key, fallback string) string {

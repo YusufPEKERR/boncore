@@ -3,7 +3,7 @@ import {
   Building2, Users, CreditCard, Sparkles, LayoutDashboard, 
   KeyRound, ShieldCheck, LogOut, Globe, Utensils, 
   Menu, X, Phone, DollarSign, ArrowRight, Activity, 
-  GitBranch, Megaphone, LifeBuoy, HardDrive, Sun, Moon
+  GitBranch, Megaphone, LifeBuoy, HardDrive, Sun, Moon, Database
 } from 'lucide-react';
 import { MasterDashboardView } from './MasterDashboardView';
 import { MasterTenantsView } from './MasterTenantsView';
@@ -15,6 +15,7 @@ import { MasterFranchiseView } from './MasterFranchiseView';
 import { MasterBroadcastView } from './MasterBroadcastView';
 import { MasterTicketsView } from './MasterTicketsView';
 import { MasterBackupQuotaView } from './MasterBackupQuotaView';
+import { MasterDataManagementView } from './MasterDataManagementView';
 import { sound } from '../../services/sound';
 import { useTheme } from '../../context/ThemeContext';
 import { useWebSocket } from '../../services/websocket';
@@ -35,6 +36,7 @@ export type MasterAdminTab =
   | 'broadcast' 
   | 'tickets' 
   | 'backups' 
+  | 'data_mgmt'
   | 'users' 
   | 'leads';
 
@@ -58,6 +60,7 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
 
   // Cross-view selection state
   const [selectedTenantIdForUsers, setSelectedTenantIdForUsers] = useState<number | null>(null);
+  const [selectedTenantIdForData, setSelectedTenantIdForData] = useState<number | null>(null);
   const [openAddTenantModal, setOpenAddTenantModal] = useState<boolean>(false);
 
   useEffect(() => {
@@ -138,6 +141,11 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
     setActiveTab('users');
   };
 
+  const handleSelectTenantData = (tenantId: number) => {
+    setSelectedTenantIdForData(tenantId);
+    setActiveTab('data_mgmt');
+  };
+
   const handleImpersonateTenant = async (tenant: any) => {
     sound.cashDrawer();
     try {
@@ -183,6 +191,7 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
     { id: 'broadcast', label: 'Duyuru & Bildirim Merkezi', icon: Megaphone },
     { id: 'tickets', label: 'Destek & Talep Yönetimi', icon: LifeBuoy, badge: newTicketsCount > 0 ? newTicketsCount : undefined },
     { id: 'backups', label: 'Yedekleme & Veri Kotası', icon: HardDrive },
+    { id: 'data_mgmt', label: 'Veri & Rapor Yönetimi', icon: Database },
     { id: 'users', label: 'Restoran Kullanıcıları & Şifre', icon: KeyRound },
     { id: 'leads', label: 'Gelen Müşteri Talepleri', icon: Sparkles, badge: newLeadsCount || undefined }
   ];
@@ -367,6 +376,7 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
               tenants={tenants}
               onRefresh={loadAllMasterData}
               onSelectTenantUsers={handleSelectTenantUsers}
+              onSelectTenantData={handleSelectTenantData}
               onImpersonateTenant={handleImpersonateTenant}
               openAddModalOnMount={openAddTenantModal}
               onAddModalOpened={() => setOpenAddTenantModal(false)}
@@ -402,6 +412,16 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
           {activeTab === 'backups' && (
             <MasterBackupQuotaView
               tenants={tenants}
+            />
+          )}
+
+          {activeTab === 'data_mgmt' && (
+            <MasterDataManagementView
+              tenants={tenants}
+              selectedTenantId={selectedTenantIdForData}
+              onSelectTenant={(id) => setSelectedTenantIdForData(id)}
+              onNavigateTab={(tab) => setActiveTab(tab as MasterAdminTab)}
+              onRefreshMasterData={loadAllMasterData}
             />
           )}
 

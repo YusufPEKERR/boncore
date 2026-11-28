@@ -51,6 +51,7 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
   const [prodVatRate, setProdVatRate] = useState<number>(10);
   const [prodIsAvailable, setProdIsAvailable] = useState<boolean>(true);
   const [prodShowInPos, setProdShowInPos] = useState<boolean>(true);
+  const [prodTrackStock, setProdTrackStock] = useState<boolean>(true);
   const [prodAllowNegStock, setProdAllowNegStock] = useState<boolean>(false);
   const [prodDescription, setProdDescription] = useState<string>('');
   const [extraMeta, setExtraMeta] = useState<ProductExtraMeta>({ ...EMPTY_PRODUCT_META });
@@ -165,10 +166,12 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     setIsCreatingNew(false);
 
     // Populate Product Fields
+    const tracked = p.track_stock ?? true;
     setProdName(p.name);
     setProdCategoryId(p.category_id);
     setProdPrice(p.base_price);
-    setProdStock(p.stock_quantity ?? 0);
+    setProdTrackStock(tracked);
+    setProdStock(tracked ? (p.stock_quantity ?? 0) : 0);
     setProdUnit(p.unit || 'Adet');
     setProdStation(p.station || 'kitchen');
     setProdPlu(p.plu_code || '');
@@ -176,7 +179,7 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     setProdVatRate(p.vat_rate ?? 10);
     setProdIsAvailable(p.is_available ?? true);
     setProdShowInPos(p.show_in_pos ?? true);
-    setProdAllowNegStock(p.allow_negative_stock ?? false);
+    setProdAllowNegStock(tracked ? (p.allow_negative_stock ?? false) : false);
     setProdDescription(p.description || '');
     setExtraMeta(getProductExtraMeta(p.id));
 
@@ -227,6 +230,7 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     setProdName('');
     setProdCategoryId(defaultCat);
     setProdPrice(100);
+    setProdTrackStock(false);
     setProdStock(0);
     setProdUnit('Adet');
     setProdStation('kitchen');
@@ -374,14 +378,15 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
           name: prodName.trim(),
           base_price: Number(prodPrice),
           vat_rate: Number(prodVatRate),
-          stock_quantity: Number(prodStock),
+          track_stock: prodTrackStock,
+          ...(prodTrackStock ? { stock_quantity: Number(prodStock) } : {}),
           unit: prodUnit,
           station: prodStation,
           plu_code: prodPlu.trim() || undefined,
           barcode: prodBarcode.trim() || undefined,
           is_available: prodIsAvailable,
           show_in_pos: prodShowInPos,
-          allow_negative_stock: prodAllowNegStock,
+          allow_negative_stock: prodTrackStock ? prodAllowNegStock : false,
           description: prodDescription.trim() || undefined
         });
         targetProductId = createRes.product_id;
@@ -392,14 +397,15 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
           category_id: Number(prodCategoryId),
           base_price: Number(prodPrice),
           vat_rate: Number(prodVatRate),
-          stock_quantity: Number(prodStock),
+          track_stock: prodTrackStock,
+          ...(prodTrackStock ? { stock_quantity: Number(prodStock) } : {}),
           unit: prodUnit,
           station: prodStation,
           plu_code: prodPlu.trim() || undefined,
           barcode: prodBarcode.trim() || undefined,
           is_available: prodIsAvailable,
           show_in_pos: prodShowInPos,
-          allow_negative_stock: prodAllowNegStock,
+          allow_negative_stock: prodTrackStock ? prodAllowNegStock : false,
           description: prodDescription.trim() || undefined
         });
       }
@@ -444,12 +450,14 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
 
   const handleDuplicateProduct = async (p: Product) => {
     sound.beep();
+    const tracked = p.track_stock ?? true;
     try {
       await api.createProduct({
         category_id: p.category_id,
         name: `${p.name} (Kopya)`,
         base_price: p.base_price,
-        stock_quantity: p.stock_quantity ?? 0,
+        track_stock: tracked,
+        ...(tracked ? { stock_quantity: p.stock_quantity ?? 0 } : {}),
         unit: p.unit || 'Adet',
         station: p.station || 'kitchen',
         is_available: true
@@ -877,8 +885,50 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                   />
                 </div>
 
-                {/* Eksi (-) Stok Satışına İzin Verilsin mi? (Yalnızca Kg / Gramajlı Ürünlerde) */}
-                {['KG', 'GR', 'GRAM', 'KİLO', 'KILO'].includes(prodUnit.trim().toUpperCase()) && (
+                {/* Stok Takibi Yapılsın mı? */}
+                <div
+                  onClick={() => {
+                    sound.beep();
+                    setProdTrackStock(prev => {
+                      const next = !prev;
+                      if (!next) setProdAllowNegStock(false);
+                      return next;
+                    });
+                  }}
+                  className={`p-3 rounded-2xl border flex items-center justify-between gap-3 cursor-pointer transition ${
+                    prodTrackStock
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
+                      : 'bg-slate-100 dark:bg-slate-800/70 border-slate-300 dark:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Layers className={`w-4 h-4 shrink-0 ${prodTrackStock ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`} />
+                    <div>
+                      <div className={`text-xs font-black ${prodTrackStock ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}`}>
+                        Stok Takibi Yapılsın mı?
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                        {prodTrackStock
+                          ? 'Açık: Stok miktarı girilir, kartta gösterilir ve satışlarda stoktan düşülür.'
+                          : 'Kapalı: Stok girilmez, stok bilgisi gösterilmez ve stok kontrolü yapılmaz.'}
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={prodTrackStock}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setProdTrackStock(next);
+                      if (!next) setProdAllowNegStock(false);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-5 h-5 rounded text-emerald-600 accent-emerald-600 cursor-pointer shrink-0"
+                  />
+                </div>
+
+                {/* Eksi (-) Stok Satışına İzin Verilsin mi? (Yalnızca Stok Takibi Açık ve Kg / Gramajlı Ürünlerde) */}
+                {prodTrackStock && ['KG', 'GR', 'GRAM', 'KİLO', 'KILO'].includes(prodUnit.trim().toUpperCase()) && (
                   <div
                     onClick={() => {
                       sound.beep();
@@ -987,29 +1037,31 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="text-slate-500 block mb-1">
-                        {recipeItems.length > 0 ? 'Stok (Reçeteden):' : 'Stok:'}
-                      </label>
-                      <input
-                        type="number"
-                        step="0.001"
-                        value={calculatedBomStock !== null ? calculatedBomStock : prodStock}
-                        readOnly={recipeItems.length > 0}
-                        title={recipeItems.length > 0 ? 'Reçetesi olan ürünlerde stok miktarı (Kalan Hammadde Stoğu / Kullanılan Malzeme) formülüyle otomatik hesaplanır.' : ''}
-                        onChange={(e) => {
-                          if (recipeItems.length === 0) {
-                            setProdStock(Number(e.target.value));
-                          }
-                        }}
-                        className={`w-full border rounded-xl p-2.5 font-mono ${
-                          recipeItems.length > 0
-                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-black cursor-not-allowed'
-                            : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white'
-                        }`}
-                      />
-                    </div>
+                  <div className={`grid gap-2.5 ${prodTrackStock ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                    {prodTrackStock && (
+                      <div>
+                        <label className="text-slate-500 block mb-1">
+                          {recipeItems.length > 0 ? 'Stok (Reçeteden):' : 'Stok:'}
+                        </label>
+                        <input
+                          type="number"
+                          step="0.001"
+                          value={calculatedBomStock !== null ? calculatedBomStock : prodStock}
+                          readOnly={recipeItems.length > 0}
+                          title={recipeItems.length > 0 ? 'Reçetesi olan ürünlerde stok miktarı (Kalan Hammadde Stoğu / Kullanılan Malzeme) formülüyle otomatik hesaplanır.' : ''}
+                          onChange={(e) => {
+                            if (recipeItems.length === 0) {
+                              setProdStock(Number(e.target.value));
+                            }
+                          }}
+                          className={`w-full border rounded-xl p-2.5 font-mono ${
+                            recipeItems.length > 0
+                              ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-black cursor-not-allowed'
+                              : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white'
+                          }`}
+                        />
+                      </div>
+                    )}
                     <div>
                       <label className="text-slate-500 block mb-1">PLU Kodu:</label>
                       <input
@@ -1076,7 +1128,7 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                 </div>
 
                 {/* KPI Metrics: Maliyet, Satış Fiyatı & Eldeki Stok, Kar Marjı */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className={`grid gap-3 ${prodTrackStock ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
                   <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Toplam Maliyet</span>
                     <span className="text-sm sm:text-base font-black font-mono text-blue-600 dark:text-blue-400">
@@ -1091,20 +1143,22 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                     </span>
                   </div>
 
-                  <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl">
-                    <span className="text-[10px] font-bold text-slate-500 uppercase block">
-                      {recipeItems.length > 0 ? 'Stok (Stok / Malzeme)' : 'Stok'}
-                    </span>
-                    <span className={`text-sm sm:text-base font-black font-mono ${
-                      Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0) > 0
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0) === 0
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : 'text-rose-600 dark:text-rose-400'
-                    }`}>
-                      {Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0).toLocaleString('tr-TR')} {prodUnit || 'Adet'}
-                    </span>
-                  </div>
+                  {prodTrackStock && (
+                    <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                        {recipeItems.length > 0 ? 'Stok (Stok / Malzeme)' : 'Stok'}
+                      </span>
+                      <span className={`text-sm sm:text-base font-black font-mono ${
+                        Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0) > 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0) === 0
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}>
+                        {Number((calculatedBomStock !== null ? calculatedBomStock : prodStock) || 0).toLocaleString('tr-TR')} {prodUnit || 'Adet'}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="p-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-2xl">
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Tahmini Brüt Kar</span>
@@ -1591,19 +1645,21 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <span
-                      className={`text-[11px] font-bold font-mono ${
-                        (p.stock_quantity ?? 0) < 0
-                          ? 'text-rose-600 dark:text-rose-400 font-black'
-                          : (p.stock_quantity ?? 0) === 0
-                            ? 'text-amber-600 dark:text-amber-400 font-black'
-                            : 'text-emerald-600 dark:text-emerald-400'
-                      }`}
-                    >
-                      {p.stock_quantity !== null && p.stock_quantity !== undefined
-                        ? `Stok: ${Number(Number(p.stock_quantity).toFixed(3))} ${p.unit || 'Adet'}`
-                        : 'Stok: 0'}
-                    </span>
+                    {p.track_stock !== false && (
+                      <span
+                        className={`text-[11px] font-bold font-mono ${
+                          (p.stock_quantity ?? 0) < 0
+                            ? 'text-rose-600 dark:text-rose-400 font-black'
+                            : (p.stock_quantity ?? 0) === 0
+                              ? 'text-amber-600 dark:text-amber-400 font-black'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {p.stock_quantity !== null && p.stock_quantity !== undefined
+                          ? `Stok: ${Number(Number(p.stock_quantity).toFixed(3))} ${p.unit || 'Adet'}`
+                          : 'Stok: 0'}
+                      </span>
+                    )}
                   </div>
                 </div>
                 );

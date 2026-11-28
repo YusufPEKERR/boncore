@@ -685,9 +685,23 @@ func (dm *DatabaseManager) AutoMigrateTenant(db *gorm.DB) error {
 	}
 	if db.Dialector.Name() == "postgres" {
 		db.Exec(`ALTER TABLE products ADD COLUMN IF NOT EXISTS allow_neg_stock BOOLEAN DEFAULT false;`)
+		db.Exec(`ALTER TABLE products ADD COLUMN IF NOT EXISTS track_stock BOOLEAN DEFAULT true;`)
+		db.Exec(`ALTER TABLE areas ADD COLUMN IF NOT EXISTS mobile_columns INTEGER DEFAULT 2;`)
+		db.Exec(`ALTER TABLE areas ADD COLUMN IF NOT EXISTS table_flow VARCHAR(20) DEFAULT 'horizontal';`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS pin_hash VARCHAR(255);`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS pin_lookup_hash VARCHAR(128);`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS pin_encrypted VARCHAR(255);`)
+		db.Exec(`ALTER TABLE staff_users ALTER COLUMN pin_code TYPE VARCHAR(120);`)
 	} else {
 		db.Exec(`ALTER TABLE products ADD COLUMN allow_neg_stock BOOLEAN DEFAULT 0;`)
+		db.Exec(`ALTER TABLE products ADD COLUMN track_stock BOOLEAN DEFAULT 1;`)
+		db.Exec(`ALTER TABLE areas ADD COLUMN mobile_columns INTEGER DEFAULT 2;`)
+		db.Exec(`ALTER TABLE areas ADD COLUMN table_flow TEXT DEFAULT 'horizontal';`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN pin_hash VARCHAR(255);`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN pin_lookup_hash VARCHAR(128);`)
+		db.Exec(`ALTER TABLE staff_users ADD COLUMN pin_encrypted VARCHAR(255);`)
 	}
+	db.Exec(`CREATE INDEX IF NOT EXISTS idx_staff_users_pin_lookup_hash ON staff_users (pin_lookup_hash);`)
 	if err != nil {
 		// Individual model migration errors are tolerated on legacy SQLite schemas after defensive ALTER TABLE
 		_ = err

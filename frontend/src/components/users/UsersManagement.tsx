@@ -54,6 +54,7 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
   const [formRole, setFormRole] = useState<'waiter' | 'kitchen' | 'chef' | 'courier' | 'cashier' | 'manager' | 'call_center' | 'technical'>('manager');
   const [formPin, setFormPin] = useState<string>('');
   const [formActive, setFormActive] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
 
   useEffect(() => {
     loadStaffUsers();
@@ -122,7 +123,9 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     sound.beep();
+    setSaving(true);
     try {
       if (editingUser) {
         if (isManagerRole(editingUser.role)) {
@@ -137,12 +140,14 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
             return;
           }
         }
+        const trimmedPin = formPin.trim();
+        const pinChanged = trimmedPin !== '' && trimmedPin !== (editingUser.pin_code || '').trim();
         await api.updateStaff(editingUser.id, {
           name: formName,
           username: formUsername.trim() || undefined,
           password: formPassword.trim() || undefined,
           role: formRole,
-          pin_code: formPin.trim() || undefined,
+          pin_code: pinChanged ? trimmedPin : undefined,
           is_active: formActive
         });
         showToast('Kullanıcı bilgileri ve giriş yetkileri başarıyla güncellendi.', 'success');
@@ -168,6 +173,8 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
     } catch (err: any) {
       showToast(err.message || 'Kullanıcı kaydedilemedi.', 'error');
       sound.warning();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -346,7 +353,7 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
                         <span>{u.name}</span>
                       </div>
                       <div className="text-[11px] text-slate-400 truncate">
-                        {u.email || u.phone || 'Aktif Personel Hesabı'}
+                        {u.username ? `@${u.username}` : ''}{u.username && (u.email || u.phone) ? ' • ' : ''}{u.email || u.phone || (u.username ? '' : 'Aktif Personel Hesabı')}
                       </div>
                     </div>
                   </div>
@@ -523,19 +530,33 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
                 )}
               </div>
 
-              {/* Field 2: Ad Soyad* */}
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                  Ad Soyad*
-                </label>
-                <input
-                  type="text"
-                  value={formName}
-                  onChange={(e) => setFormName(e.target.value)}
-                  placeholder="Örn: Ahmet Yılmaz"
-                  required
-                  className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-brand-500"
-                />
+              {/* Field 2: Ad Soyad & Kullanıcı Adı */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                    Ad Soyad*
+                  </label>
+                  <input
+                    type="text"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="Örn: Ahmet Yılmaz"
+                    required
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                    Kullanıcı Adı (Opsiyonel)
+                  </label>
+                  <input
+                    type="text"
+                    value={formUsername}
+                    onChange={(e) => setFormUsername(e.target.value)}
+                    placeholder="Boşsa addan otomatik üretilir"
+                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-brand-500"
+                  />
+                </div>
               </div>
 
               {/* Field 3: Hızlı PIN Kodu & Parola */}
@@ -621,9 +642,10 @@ export const UsersManagement: React.FC<UsersManagementProps> = ({ currentUser, o
 
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#338d35] to-emerald-600 hover:from-brand-500 hover:to-orange-500 text-white font-black text-xs shadow-md transition active:scale-95 cursor-pointer"
+                  disabled={saving}
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#338d35] to-emerald-600 hover:from-brand-500 hover:to-orange-500 disabled:opacity-50 text-white font-black text-xs shadow-md transition active:scale-95 cursor-pointer"
                 >
-                  {editingUser ? 'Güncelle' : 'Kaydet'}
+                  {saving ? 'Kaydediliyor...' : editingUser ? 'Güncelle' : 'Kaydet'}
                 </button>
               </div>
             </form>

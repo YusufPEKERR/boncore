@@ -139,9 +139,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   // Item paid amounts tracking (simulated for UI display per item)
   const [itemPaidMap, setItemPaidMap] = useState<Record<number, number>>({});
 
-  // Modals for 1/n and İndirim
+  // Modals for 1/n, İndirim and Printer Picker
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState<boolean>(false);
   const [isSplitNModalOpen, setIsSplitNModalOpen] = useState<boolean>(false);
+  const [isCheckoutPrinterModalOpen, setIsCheckoutPrinterModalOpen] = useState<boolean>(false);
+  const [availablePhysicalPrinters, setAvailablePhysicalPrinters] = useState<string[]>([]);
+  const [pendingPrintPayment, setPendingPrintPayment] = useState<{ method: string; shouldCloseTable: boolean } | null>(null);
+  const [savePrinterAsDefault, setSavePrinterAsDefault] = useState<boolean>(true);
   const [discountType, setDiscountType] = useState<'percentage' | 'fixed'>('percentage');
   const [discountValue, setDiscountValue] = useState<string>('10');
   const [splitCount, setSplitCount] = useState<number>(2);
@@ -464,7 +468,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   // Perform Settlement with chosen payment method
-  const handleProcessPayment = async (method: string = selectedMethod, shouldPrint: boolean = false, shouldCloseTable: boolean = true) => {
+  const handleProcessPayment = async (
+    method: string = selectedMethod,
+    shouldPrint: boolean = false,
+    shouldCloseTable: boolean = true,
+    explicitPrinters?: string[]
+  ) => {
     const parsedAmount = parseFloat(payAmount);
     const amountToPay = isNaN(parsedAmount) ? 0 : parsedAmount;
 
@@ -483,6 +492,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     if (amountToPay <= 0 && !shouldCloseTable && order.remaining_total > 0.05) {
       showNotice('Lütfen geçerli bir ödeme tutarı giriniz.', true);
       return;
+    }
+
+    let resolvedPrinters: string[] = explicitPrinters ? [...explicitPrinters] : [];
+    if (shouldPrint && resolvedPrinters.length === 0) {
+      const resolved = await localHardware.resolveReceiptPrinters();
+      if (resolved.printers.length > 0) {
+        resolvedPrinters = resolved.printers;
+      } else if (resolved.usableOnlinePool.length > 0) {
+        setAvailablePhysicalPrinters(resolved.usableOnlinePool);
+        setPendingPrintPayment({ method, shouldCloseTable });
+        setIsCheckoutPrinterModalOpen(true);
+        return;
+      }
     }
 
     setLoading(true);
@@ -591,13 +613,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             }
           }
 
-          const adisyonConfigs = localHardware.getAdisyonPrinterConfigs();
-          const adisyonPrinters = adisyonConfigs.map(c => c.target_printer).filter(Boolean);
-          const targetPrinters = adisyonPrinters.length > 0 ? adisyonPrinters : (localHardware.getSelectedPrinters() || []);
+          let printSucceeded = false;
+          let printFailureReason = '';
 
-          if (targetPrinters.length > 0) {
+          if (resolvedPrinters.length > 0) {
             const allConfigs = localHardware.getPrinterConfigs();
-            for (const prKey of targetPrinters) {
+            for (const prKey of resolvedPrinters) {
               const cfg = allConfigs.find(c => c.target_printer === prKey || c.id === prKey);
               const copies = Math.max(
                 1,
@@ -606,11 +627,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   : (cfg?.settings?.copies?.table_order || 1)
               );
               for (let copyIdx = 0; copyIdx < copies; copyIdx++) {
-                await printThermalReceipt(fiscalDoc, [prKey]);
+                const pRes = await printThermalReceipt(fiscalDoc, [prKey], { allowBrowserFallback: false });
+                if (pRes.success) {
+                  printSucceeded = true;
+                } else if (pRes.error) {
+                  printFailureReason = pRes.error;
+                }
               }
             }
           } else {
-            await printThermalReceipt(fiscalDoc);
+            printFailureReason = 'Çevrimiçi erişilebilir yazıcı bulunamadı.';
+          }
+
+          if (!printSucceeded && !shouldCloseTable) {
+            showNotice(`Ödeme kaydedildi ancak yazıcıya gönderilemedi: ${printFailureReason || 'Yazıcı hatası'}`, true);
           }
         } catch (printErr) {
           console.warn('Ödeme sonrası Adisyo fiş yazdırma uyarısı:', printErr);
@@ -672,10 +702,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         {/* Left: Table & Waiter info + Mobile Close button */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-sm sm:text-[15px] font-bold text-[#212529] tracking-tight leading-tight">
+            <h1 className="text-sm sm:text-[15px] font-bold text-[#212529] dark:text-slate-100 tracking-tight leading-tight">
               Masa Adı: <span className="font-extrabold">{tableName}</span>
             </h1>
-            <div className="text-xs sm:text-[13px] text-gray-500 font-medium leading-tight">
+            <div className="text-xs sm:text-[13px] text-gray-500 dark:text-slate-400 font-medium leading-tight">
               Garson: {waiterName}
             </div>
           </div>
@@ -785,8 +815,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     onClick={() => handleToggleItem(it.id)}
                     className={`py-2 px-3 rounded-xl border transition cursor-pointer select-none ${
                       isSelected 
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40/80 border-emerald-400 shadow-2xs' 
-                        : 'border-transparent hover:border-gray-200 hover:bg-gray-50/80'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-400 dark:border-emerald-600 shadow-2xs' 
+                        : 'border-transparent hover:border-gray-200 dark:hover:border-slate-700 hover:bg-gray-50/80 dark:hover:bg-slate-800/60'
                     }`}
                   >
                     {/* Top Row: Qty - Name and Price + Hand icon */}
@@ -1181,7 +1211,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         </section>
 
         {/* ================= COLUMN 3: ÖDEME TİPLERİ (Right: 3 cols) ================= */}
-        <section className="md:col-span-3 bg-white rounded-2xl border border-gray-200 shadow-xs p-5 flex flex-col justify-between">
+        <section className="md:col-span-3 bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs p-5 flex flex-col justify-between transition-colors">
           <div>
             {/* Tab Bar: Ödeme Tipleri & Bahşiş ekle */}
             <div className="flex border-b border-gray-200 dark:border-slate-800">
@@ -1189,13 +1219,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 onClick={() => { sound.beep(); setActiveRightTab('methods'); }}
                 className={`pb-2.5 px-3 text-sm font-bold transition cursor-pointer relative ${
                   activeRightTab === 'methods'
-                    ? 'text-[#338d35]'
-                    : 'text-gray-500 hover:text-gray-800'
+                    ? 'text-[#338d35] dark:text-emerald-400'
+                    : 'text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
                 }`}
               >
                 <span>Ödeme Tipleri</span>
                 {activeRightTab === 'methods' && (
-                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#338d35]" />
+                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#338d35] dark:bg-emerald-400" />
                 )}
               </button>
 
@@ -1204,13 +1234,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   onClick={() => { sound.beep(); setActiveRightTab('tip'); }}
                   className={`pb-2.5 px-3 text-sm font-semibold transition cursor-pointer relative ${
                     activeRightTab === 'tip'
-                      ? 'text-[#338d35] font-bold'
-                      : 'text-gray-500 hover:text-gray-800'
+                      ? 'text-[#338d35] dark:text-emerald-400 font-bold'
+                      : 'text-gray-500 dark:text-slate-400 hover:text-gray-800 dark:hover:text-slate-200'
                   }`}
                 >
                   <span>Bahşiş ekle</span>
                   {activeRightTab === 'tip' && (
-                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#338d35]" />
+                    <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#338d35] dark:bg-emerald-400" />
                   )}
                 </button>
               )}
@@ -1310,7 +1340,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             {/* TAB CONTENT 2: Bahşiş Ekle */}
             {activeRightTab === 'tip' && (
               <div className="pt-5 space-y-4">
-                <span className="text-xs text-gray-500 font-semibold block">Hızlı Bahşiş Oranı:</span>
+                <span className="text-xs text-gray-500 dark:text-slate-400 font-semibold block">Hızlı Bahşiş Oranı:</span>
                 <div className="grid grid-cols-2 gap-2">
                   {[5, 10, 15, 20].map((pct) => {
                     const tipVal = (order.remaining_total * pct) / 100;
@@ -1324,7 +1354,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                           setStatusNotice(`%${pct} Bahşiş (₺${tipVal.toFixed(2)}) eklendi.`);
                           setTimeout(() => setStatusNotice(null), 3000);
                         }}
-                        className="py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-gray-100 border border-gray-200 text-xs font-bold text-gray-800 transition"
+                        className="py-2.5 px-3 rounded-xl bg-gray-50 dark:bg-slate-800 hover:bg-gray-100 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700 text-xs font-bold text-gray-800 dark:text-slate-100 transition cursor-pointer"
                       >
                         %{pct} (₺{tipVal.toFixed(2)})
                       </button>
@@ -1332,8 +1362,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   })}
                 </div>
 
-                <div className="pt-2 border-t border-gray-100">
-                  <label className="text-xs text-gray-500 font-semibold mb-1 block">Özel Bahşiş Tutarı (₺):</label>
+                <div className="pt-2 border-t border-gray-100 dark:border-slate-800">
+                  <label className="text-xs text-gray-500 dark:text-slate-400 font-semibold mb-1 block">Özel Bahşiş Tutarı (₺):</label>
                   <div className="flex gap-2">
                     <input
                       type="number"
@@ -1342,7 +1372,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         const val = parseFloat(e.target.value) || 0;
                         setTipAmount(val);
                       }}
-                      className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-sm font-bold font-mono focus:outline-none focus:border-brand-500"
+                      className="flex-1 bg-white dark:bg-slate-950 border border-gray-300 dark:border-slate-700 text-gray-900 dark:text-slate-100 rounded-xl px-3 py-2 text-sm font-bold font-mono focus:outline-none focus:border-brand-500"
                     />
                     <button
                       onClick={() => {
@@ -1351,7 +1381,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         setStatusNotice(`₺${tipAmount.toFixed(2)} bahşiş ödeme kaydına eklendi.`);
                         setTimeout(() => setStatusNotice(null), 3000);
                       }}
-                      className="px-4 py-2 bg-brand-600 hover:bg-[#28702a] text-white rounded-xl text-xs font-bold transition"
+                      className="px-4 py-2 bg-brand-600 hover:bg-[#28702a] text-white rounded-xl text-xs font-bold transition cursor-pointer"
                     >
                       Ekle
                     </button>
@@ -1365,19 +1395,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       {/* ================= MODAL 2: 1/n HESAP BÖLME ================= */}
       {isSplitNModalOpen && (
-        <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-xl w-full max-w-sm p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <span className="font-bold text-base text-gray-800">Hesabı Böl (1/n)</span>
+        <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xl w-full max-w-sm p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 dark:border-slate-800 pb-3">
+              <span className="font-bold text-base text-gray-800 dark:text-slate-100">Hesabı Böl (1/n)</span>
               <button 
                 onClick={() => setIsSplitNModalOpen(false)}
-                className="text-gray-400 hover:text-gray-700 p-1 rounded-full hover:bg-gray-100 transition"
+                className="text-gray-400 hover:text-gray-700 dark:hover:text-slate-200 p-1 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="text-xs text-gray-600 text-center">
+            <div className="text-xs text-gray-600 dark:text-slate-400 text-center">
               Kaç kişi arasında eşit bölünsün?
             </div>
 
@@ -1386,7 +1416,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <button
                   key={n}
                   onClick={() => handleApplySplitN(n)}
-                  className="p-3 bg-gray-50 hover:bg-emerald-50 dark:bg-emerald-950/40 hover:border-emerald-400 hover:text-[#338d35] rounded-xl border border-gray-200 text-center font-bold text-sm transition"
+                  className="p-3 bg-gray-50 dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:border-emerald-400 dark:hover:border-emerald-600 hover:text-[#338d35] dark:hover:text-emerald-400 rounded-xl border border-gray-200 dark:border-slate-700 text-center font-bold text-sm text-gray-800 dark:text-slate-100 transition cursor-pointer"
                 >
                   {n} Kişi
                 </button>
@@ -1398,38 +1428,38 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
       {/* ================= MODAL 3: İNDİRİM UYGULAMA ================= */}
       {isDiscountModalOpen && (
-        <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-2xl border border-gray-200 shadow-xl w-full max-w-sm p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xl w-full max-w-sm p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 dark:border-slate-800 pb-3">
               <div>
-                <span className="font-bold text-base text-gray-800 block">
+                <span className="font-bold text-base text-gray-800 dark:text-slate-100 block">
                   {selectedItemIds.length > 0 ? `Ürün İndirimi (${selectedItemIds.length} Ürün Seçili)` : 'Masa İndirimi'}
                 </span>
-                <span className="text-xs text-gray-500">
+                <span className="text-xs text-gray-500 dark:text-slate-400">
                   {selectedItemIds.length > 0 ? 'İndirim sadece seçtiğiniz ürün(ler)e uygulanacaktır.' : 'Sol listeden ürün seçerek ürün bazlı indirim yapabilirsiniz.'}
                 </span>
               </div>
               <button 
                 onClick={() => setIsDiscountModalOpen(false)}
-                className="text-gray-400 hover:text-gray-700 p-1 rounded-full hover:bg-gray-100 transition"
+                className="text-gray-400 hover:text-gray-700 dark:hover:text-slate-200 p-1 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex bg-gray-100 p-1 rounded-xl">
+            <div className="flex bg-gray-100 dark:bg-slate-800 p-1 rounded-xl">
               <button
                 onClick={() => setDiscountType('percentage')}
-                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition ${
-                  discountType === 'percentage' ? 'bg-white text-brand-600 shadow-2xs' : 'text-gray-600'
+                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  discountType === 'percentage' ? 'bg-white dark:bg-slate-700 text-brand-600 dark:text-emerald-400 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
                 }`}
               >
                 Yüzde (%)
               </button>
               <button
                 onClick={() => setDiscountType('fixed')}
-                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition ${
-                  discountType === 'fixed' ? 'bg-white text-brand-600 shadow-2xs' : 'text-gray-600'
+                className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  discountType === 'fixed' ? 'bg-white dark:bg-slate-700 text-brand-600 dark:text-emerald-400 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
                 }`}
               >
                 Tutar (₺)
@@ -1437,30 +1467,98 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-gray-600 mb-1 block">
+              <label className="text-xs font-semibold text-gray-600 dark:text-slate-300 mb-1 block">
                 {discountType === 'percentage' ? 'İndirim Oranı (%):' : 'İndirim Tutarı (₺):'}
               </label>
               <input
                 type="number"
                 value={discountValue}
                 onChange={(e) => setDiscountValue(e.target.value)}
-                className="w-full border border-gray-300 rounded-xl p-2.5 text-lg font-bold font-mono text-center focus:outline-none focus:border-brand-500"
+                className="w-full bg-white dark:bg-slate-950 border border-gray-300 dark:border-slate-700 text-gray-900 dark:text-slate-100 rounded-xl p-2.5 text-lg font-bold font-mono text-center focus:outline-none focus:border-brand-500"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2">
               <button
                 onClick={() => setIsDiscountModalOpen(false)}
-                className="py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition"
+                className="py-2.5 bg-gray-100 dark:bg-slate-800 hover:bg-gray-200 dark:hover:bg-slate-700 text-gray-700 dark:text-slate-200 rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 Vazgeç
               </button>
               <button
                 onClick={handleApplyDiscount}
-                className="py-2.5 bg-[#338d35] hover:bg-[#28702a] text-white rounded-xl text-xs font-bold transition"
+                className="py-2.5 bg-[#338d35] hover:bg-[#28702a] text-white rounded-xl text-xs font-bold transition cursor-pointer"
               >
                 İndirimi Uygula
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL 4: FİZİKSEL ADİSYON YAZICISI SEÇİMİ ================= */}
+      {isCheckoutPrinterModalOpen && pendingPrintPayment && (
+        <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-gray-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-gray-800 dark:text-slate-100">Adisyon Yazıcısı Seç</h3>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">Seçili Adisyon yazıcısına erişilemediği için kullanılabilen tüm yazıcılar listelenmiştir:</p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setIsCheckoutPrinterModalOpen(false);
+                  setPendingPrintPayment(null);
+                }}
+                className="text-gray-400 hover:text-gray-700 dark:hover:text-slate-200 p-1 rounded-full hover:bg-gray-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 rounded-xl px-3 py-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={savePrinterAsDefault}
+                onChange={(e) => setSavePrinterAsDefault(e.target.checked)}
+                className="rounded border-gray-300 dark:border-slate-600 text-[#338d35] focus:ring-[#338d35]"
+              />
+              <span>Seçilen yazıcıyı varsayılan Adisyon yazıcısı olarak kaydet</span>
+            </label>
+
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {availablePhysicalPrinters.map((prKey) => {
+                const [ipPart, namePart] = prKey.includes('::') ? prKey.split('::', 2) : ['', prKey];
+                return (
+                  <button
+                    key={prKey}
+                    type="button"
+                    onClick={async () => {
+                      const pending = pendingPrintPayment;
+                      setIsCheckoutPrinterModalOpen(false);
+                      setPendingPrintPayment(null);
+                      if (savePrinterAsDefault) {
+                        await localHardware.setPrinterAsDefaultAdisyon(prKey);
+                      }
+                      await handleProcessPayment(pending.method, true, pending.shouldCloseTable, [prKey]);
+                    }}
+                    className="w-full p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:border-[#338d35] dark:hover:border-emerald-500 hover:bg-emerald-50/50 dark:hover:bg-emerald-950/30 transition flex items-center justify-between text-left cursor-pointer"
+                  >
+                    <div>
+                      <div className="text-sm font-bold text-gray-800 dark:text-slate-100">{namePart}</div>
+                      {ipPart && <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">IP: {ipPart} • Çevrimiçi</div>}
+                    </div>
+                    <span className="px-3 py-1.5 rounded-lg bg-[#338d35] text-white text-xs font-bold">
+                      Seç & Yazdır
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>

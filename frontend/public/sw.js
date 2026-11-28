@@ -1,5 +1,5 @@
 // BonCore POS PWA Service Worker
-const CACHE_NAME = 'boncore-pos-v5';
+const CACHE_NAME = 'boncore-pos-v10';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

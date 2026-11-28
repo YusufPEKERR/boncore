@@ -129,9 +129,9 @@ export const AdisyoLogin: React.FC<AdisyoLoginProps> = ({
     <div className="h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-start lg:items-center justify-center p-3 sm:p-5 md:p-8 select-none font-sans relative overflow-y-auto transition-colors duration-200">
       {/* Soft Ambient Background Glows */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 -left-40 w-[520px] h-[520px] rounded-full bg-indigo-200/40 dark:bg-indigo-900/20 blur-[130px]" />
-        <div className="absolute top-1/3 -right-32 w-[460px] h-[460px] rounded-full bg-emerald-200/35 dark:bg-emerald-900/20 blur-[130px]" />
-        <div className="absolute -bottom-40 left-1/3 w-[480px] h-[480px] rounded-full bg-emerald-200/35 dark:bg-emerald-900/20 blur-[140px]" />
+        <div className="absolute -top-40 -left-40 w-[520px] h-[520px] rounded-full bg-indigo-200/40 dark:bg-zinc-800/25 blur-[130px]" />
+        <div className="absolute top-1/3 -right-32 w-[460px] h-[460px] rounded-full bg-emerald-200/35 dark:bg-emerald-950/20 blur-[130px]" />
+        <div className="absolute -bottom-40 left-1/3 w-[480px] h-[480px] rounded-full bg-emerald-200/35 dark:bg-zinc-900/30 blur-[140px]" />
       </div>
 
       {/* Main Split Container */}

@@ -13,11 +13,6 @@ interface FiscalModalProps {
   orderId: number | null;
 }
 
-const isVirtualPrinterTarget = (name: string): boolean => {
-  const low = (name || '').toLowerCase();
-  return ['pdf', 'onenote', 'xps', 'fax', 'anydesk'].some(v => low.includes(v));
-};
-
 const formatReceiptDate = (rawDate?: string): string => {
   if (!rawDate) return new Date().toLocaleDateString('tr-TR');
   const trimmed = String(rawDate).trim();
@@ -262,15 +257,35 @@ const buildThermalRawText = (
   return lines.join('\n');
 };
 
-export const printThermalReceipt = async (doc: any, targetPrinters?: string[]) => {
+export interface ThermalPrintOptions {
+  allowBrowserFallback?: boolean;
+}
+
+export interface ThermalPrintResult {
+  success: boolean;
+  mode: 'bridge' | 'browser' | 'failed';
+  error?: string;
+}
+
+export const printThermalReceipt = async (
+  doc: any,
+  targetPrinters?: string[],
+  options: ThermalPrintOptions = {}
+): Promise<ThermalPrintResult> => {
+  const allowBrowserFallback = options.allowBrowserFallback !== false;
+
   if (!doc || doc.error || doc.detail) {
     console.warn('printThermalReceipt çağrıldı ancak doküman geçersiz veya hata içeriyor:', doc);
-    return;
+    return { success: false, mode: 'failed', error: 'Yazdırılacak fiş verisi geçersiz.' };
   }
   // Dokümanda ürün listesi yoksa veya boşsa ve genel toplam 0 ise yazdırmayı engelle
   if ((!doc.items || doc.items.length === 0) && (!doc.grand_total || Number(doc.grand_total) === 0)) {
     console.warn('printThermalReceipt iptal edildi: Dokümanda ürün kalemi veya toplam tutar bulunamadı.', doc);
-    return;
+    return { success: false, mode: 'failed', error: 'Yazdırılacak ürün kalemi bulunamadı.' };
+  }
+
+  if ((!targetPrinters || targetPrinters.length === 0) && localHardware.getPrinterConfigs().length === 0) {
+    await localHardware.syncPrinterConfigsFromServer();
   }
 
   let design: any = doc.receipt_design;
@@ -298,16 +313,18 @@ export const printThermalReceipt = async (doc: any, targetPrinters?: string[]) =
   const footerMsg = design?.footer_message || 'TEŞEKKÜR EDERİZ • AFİYET OLSUN!';
   const footerSub = design?.footer_sub || 'Mali değeri yoktur, bilgi fişidir.';
 
-  // 1. Kasa bilgisayarında kayıtlı FİZİKSEL termal yazıcılar varsa her yazıcının kendi genişliğine göre formatlayıp yazdır
+  // 1. Donanım köprüsünde seçili / Adisyon atanmış tüm yazıcılara (fiziksel + sanal) kendi genişliğine göre yazdır
+  const resolvedDefaultPrinters = localHardware.getAdisyonPrinters(false);
   const selectedPrinters = (targetPrinters && targetPrinters.length > 0)
     ? targetPrinters
-    : localHardware.getSelectedPrinters();
+    : (resolvedDefaultPrinters.length > 0 ? resolvedDefaultPrinters : localHardware.getSelectedPrinters());
 
-  const physicalPrinters = (selectedPrinters || []).filter(p => !isVirtualPrinterTarget(p));
+  const bridgePrinters = (selectedPrinters || []).filter(Boolean);
+  let lastBridgeError = '';
 
-  if (physicalPrinters.length > 0) {
+  if (bridgePrinters.length > 0) {
     let anySuccess = false;
-    for (const prKey of physicalPrinters) {
+    for (const prKey of bridgePrinters) {
       const printerLineWidth = localHardware.getPrinterLineWidth(prKey);
       const rawTextForPrinter = buildThermalRawText(
         doc,
@@ -330,35 +347,51 @@ export const printThermalReceipt = async (doc: any, targetPrinters?: string[]) =
           });
           if (res && res.success) {
             anySuccess = true;
+          } else if (res?.error) {
+            lastBridgeError = res.error;
           }
         }
-      } catch (e) {
-        console.warn(`Fiziksel termal yazdırma hatası (${prKey}):`, e);
+      } catch (e: any) {
+        lastBridgeError = e?.message || 'Yazıcı bağlantı hatası.';
+        console.warn(`Termal/Köprü yazdırma hatası (${prKey}):`, e);
       }
     }
     if (anySuccess) {
-      return;
+      return { success: true, mode: 'bridge' };
     }
   }
 
-  // 2. Ajan veya fiziksel yazıcı yoksa tarayıcı üzerinden görsel şablonla yazdır
+  // POS / Tahsilat işlemlerinde kesinlikle tarayıcıdan PDF indirme penceresi açma
+  if (!allowBrowserFallback) {
+    return {
+      success: false,
+      mode: 'failed',
+      error: lastBridgeError || (bridgePrinters.length === 0 ? 'Seçili veya erişilebilir yazıcı bulunamadı.' : 'Yazıcıya ulaşılamadı.')
+    };
+  }
+
+  // 2. Önizleme modunda ajan veya fiziksel yazıcı yoksa tarayıcı üzerinden görsel şablonla yazdır
   try {
+    const defaultPrKey = bridgePrinters[0] || (selectedPrinters && selectedPrinters[0]);
+    const configuredPaperWidth = localHardware.getPrinterPaperWidth(defaultPrKey);
+    const paperWidth = design?.paper_width || configuredPaperWidth || '80mm';
+
     let iframe = document.getElementById('boncore-thermal-print-frame') as HTMLIFrameElement | null;
     if (!iframe) {
       iframe = document.createElement('iframe');
       iframe.id = 'boncore-thermal-print-frame';
       iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
+      iframe.style.left = '-9999px';
+      iframe.style.top = '0';
+      iframe.style.width = paperWidth;
+      iframe.style.height = '800px';
       iframe.style.border = '0';
+      iframe.style.opacity = '0';
+      iframe.style.pointerEvents = 'none';
       document.body.appendChild(iframe);
+    } else {
+      iframe.style.width = paperWidth;
     }
-
-    const defaultPrKey = physicalPrinters[0] || (selectedPrinters && selectedPrinters[0]);
-    const configuredPaperWidth = localHardware.getPrinterPaperWidth(defaultPrKey);
-    const paperWidth = design?.paper_width || configuredPaperWidth || '80mm';
     const bodyWidth = paperWidth === '58mm' ? '50mm' : '74mm';
     const headerFontPx = mapHeaderSizePx(design?.header_size);
     const headerWeightCss = mapFontWeightCss(design?.header_weight, '800');
@@ -628,9 +661,11 @@ export const printThermalReceipt = async (doc: any, targetPrinters?: string[]) =
         iframe?.contentWindow?.print();
       }, 200);
     }
-  } catch (err) {
+    return { success: true, mode: 'browser' };
+  } catch (err: any) {
     console.warn('Termal fiş yazdırma hatası:', err);
     window.print();
+    return { success: true, mode: 'browser', error: err?.message };
   }
 };
 

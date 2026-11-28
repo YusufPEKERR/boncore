@@ -12,6 +12,16 @@ interface MasterTenantUsersViewProps {
   onRefresh?: () => void;
 }
 
+const getMasterHeaders = (includeJson = false): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  if (includeJson) headers['Content-Type'] = 'application/json';
+  try {
+    const token = localStorage.getItem('boncore_master_token') || localStorage.getItem('boncore_token') || '';
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+  } catch {}
+  return headers;
+};
+
 export const MasterTenantUsersView: React.FC<MasterTenantUsersViewProps> = ({
   tenants,
   selectedTenantId,
@@ -53,7 +63,10 @@ export const MasterTenantUsersView: React.FC<MasterTenantUsersViewProps> = ({
   const loadTenantUsers = async (tenantId: number) => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/master/tenants/${tenantId}/users?_t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(`/api/master/tenants/${tenantId}/users?_t=${Date.now()}`, {
+        headers: getMasterHeaders(),
+        cache: 'no-store'
+      });
       if (res.ok) {
         const data = await res.json();
         const userList = Array.isArray(data) ? data : (Array.isArray(data?.users) ? data.users : []);
@@ -86,7 +99,7 @@ export const MasterTenantUsersView: React.FC<MasterTenantUsersViewProps> = ({
     try {
       const res = await fetch(`/api/master/tenants/${currentTenantId}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getMasterHeaders(true),
         body: JSON.stringify({ 
           code: newTenantCode.trim().toLowerCase(),
           display_name: newTenantDisplayName.trim() || undefined,
@@ -146,7 +159,7 @@ export const MasterTenantUsersView: React.FC<MasterTenantUsersViewProps> = ({
     try {
       const res = await fetch(`/api/master/tenants/${currentTenantId}/users/${changingUser.id}/password`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getMasterHeaders(true),
         body: JSON.stringify({
           new_password: trimmedPass || undefined,
           new_pin: trimmedPin || undefined
@@ -184,7 +197,7 @@ export const MasterTenantUsersView: React.FC<MasterTenantUsersViewProps> = ({
     try {
       const res = await fetch(`/api/master/tenants/${currentTenantId}/users`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getMasterHeaders(true),
         body: JSON.stringify({
           name: newUserName.trim(),
           username: newUserUsername.trim(),

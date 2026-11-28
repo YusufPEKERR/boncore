@@ -7,6 +7,7 @@ import {
 import { api } from '../../services/api';
 import { sound } from '../../services/sound';
 import { printThermalReceipt } from '../fiscal/FiscalModal';
+import { printA4Report } from '../../utils/printReceipt';
 import { useWebSocket } from '../../services/websocket';
 
 interface ClosedBillsReportProps {
@@ -181,10 +182,10 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
   const orders: any[] = reportData?.orders || [];
 
   return (
-    <div className={`${embedded ? 'w-full pb-16' : 'flex-1 w-full min-h-full bg-slate-50 dark:bg-slate-950 p-4 md:p-6 pb-28'} space-y-5 text-slate-900 dark:text-slate-100 font-sans touch-pan-y`}>
+    <div className={`${embedded ? 'w-full pb-16' : 'printable-report-root flex-1 w-full min-h-full bg-slate-50 dark:bg-slate-950 p-4 md:p-6 pb-28'} space-y-5 text-slate-900 dark:text-slate-100 font-sans touch-pan-y`}>
       {/* Toast Notification */}
       {toast && (
-        <div className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-extrabold animate-slideDown ${
+        <div className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 text-xs font-extrabold animate-slideDown print:hidden ${
           toast.type === 'success' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
         }`}>
           {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
@@ -192,17 +193,33 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
         </div>
       )}
 
+      {/* Print-Only Header (standalone) */}
+      {!embedded && (
+        <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-2 text-xs text-slate-700">
+          <div>
+            <span className="font-black text-sm text-slate-900 uppercase">
+              {localStorage.getItem('boncore_active_restaurant_name') || localStorage.getItem('boncore_restaurant_name') || 'BONCORE POS'}
+            </span>
+            <span className="mx-2">•</span>
+            <span className="font-bold text-slate-900">Kapatılan Adisyonlar Raporu</span>
+            <span className="mx-2">•</span>
+            <span>Dönem: {DATE_OPTIONS.find(d => d.value === dateRange)?.label || dateRange}</span>
+          </div>
+          <div>Yazdırma: {new Date().toLocaleString('tr-TR')}</div>
+        </div>
+      )}
+
       {/* Top Header (if standalone page) */}
       {!embedded && (
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
-            <div className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
+            <div className="flex items-center gap-1.5 text-xs text-slate-400 mb-1 print:hidden">
               <span>Raporlar</span>
               <ChevronRight className="w-3.5 h-3.5" />
               <span className="text-brand-600 font-bold">Kapatılan Adisyonlar</span>
             </div>
             <h1 className="text-xl md:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
-              <Receipt className="w-6 h-6 text-brand-600" />
+              <Receipt className="w-6 h-6 text-brand-600 print:hidden" />
               <span>Kapatılan Adisyonlar & Geçmiş Fişler</span>
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-semibold mt-0.5">
@@ -210,14 +227,30 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => { sound.beep(); loadClosedBills(); }}
-            className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-extrabold flex items-center gap-2 shadow-xs cursor-pointer self-start md:self-auto"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-brand-600' : 'text-slate-500'}`} />
-            <span>Listeyi Yenile</span>
-          </button>
+          <div className="flex items-center gap-2 self-start md:self-auto print:hidden">
+            <button
+              type="button"
+              onClick={() => { sound.beep(); loadClosedBills(); }}
+              className="px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-extrabold flex items-center gap-2 shadow-xs cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-brand-600' : 'text-slate-500'}`} />
+              <span>Listeyi Yenile</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sound.beep();
+                printA4Report({
+                  landscape: true,
+                  title: `BonCore - Kapatilan Adisyonlar (${DATE_OPTIONS.find(d => d.value === dateRange)?.label || dateRange})`
+                });
+              }}
+              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-extrabold flex items-center gap-2 shadow-xs cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Yazdır</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -265,7 +298,7 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
       </div>
 
       {/* Filter Bar: Date Range + Payment Method + Search */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shadow-xs print:hidden">
         {/* Date Pills */}
         <div className="relative z-10 flex items-center flex-wrap gap-1.5">
           <Calendar className="w-4 h-4 text-slate-400 shrink-0 mr-1" />
@@ -325,7 +358,7 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
                 <th className="py-3.5 px-4">Ürün İçeriği</th>
                 <th className="py-3.5 px-4">Ödeme Tipi</th>
                 <th className="py-3.5 px-4 text-right">Tutar</th>
-                <th className="py-3.5 px-4 text-center">İşlemler</th>
+                <th className="py-3.5 px-4 text-center print:hidden">İşlemler</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 font-semibold">
@@ -406,7 +439,7 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
                       ₺{Number(bill.grand_total).toFixed(2)}
                     </td>
 
-                    <td className="py-3.5 px-4">
+                    <td className="py-3.5 px-4 print:hidden">
                       <div className="flex items-center justify-center gap-1.5">
                         {/* 1. Adisyonu Görüntüle */}
                         <button
@@ -462,7 +495,7 @@ export const ClosedBillsReport: React.FC<ClosedBillsReportProps> = ({
 
       {/* ================= ADİSYON DETAY & GÖRÜNTÜLEME MODALI ================= */}
       {selectedBill && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 select-none animate-fadeIn">
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4 select-none animate-fadeIn print:hidden">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
             {/* Modal Header */}
             <div className="p-4 sm:p-5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">

@@ -13,6 +13,8 @@ export interface Area {
   id: number;
   name: string;
   order_index: number;
+  mobile_columns?: number;
+  table_flow?: 'horizontal' | 'vertical';
   tables: Table[];
 }
 
@@ -100,6 +102,7 @@ export interface Product {
   allergens?: string[];
   is_vegan?: boolean;
   is_spicy?: boolean;
+  track_stock?: boolean;
   allow_negative_stock?: boolean;
   variants?: ProductVariant[];
   modifier_groups?: ModifierGroup[];

@@ -11,9 +11,6 @@
     "test": "node --test tests/real_modules.test.mjs"
   },
   "browserslist": [
-    "ie 11",
-    "ios >= 9",
-    "safari >= 9",
     "defaults"
   ],
   "dependencies": {

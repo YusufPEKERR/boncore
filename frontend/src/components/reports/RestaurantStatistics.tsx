@@ -13,6 +13,7 @@ import { api } from '../../services/api';
 import { Ingredient } from '../../types';
 import { ClosedBillsReport } from './ClosedBillsReport';
 import { buildCsvContent, downloadCsv, escapeCsvCell } from '../../utils/csv';
+import { printA4Report } from '../../utils/printReceipt';
 
 import { useWebSocket } from '../../services/websocket';
 
@@ -462,9 +463,9 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
   };
 
   return (
-    <div className="flex-1 flex flex-col md:flex-row min-h-full h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none overflow-hidden font-sans transition-colors duration-200">
+    <div className="printable-report-root flex-1 flex flex-col md:flex-row min-h-full h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 select-none overflow-hidden font-sans transition-colors duration-200">
       {/* Left Sidebar Submenu */}
-      <div className="w-full md:w-64 bg-white dark:bg-slate-900 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-sm shrink-0">
+      <div className="w-full md:w-64 bg-white dark:bg-slate-900 border-b md:border-b-0 md:border-r border-slate-200 dark:border-slate-800 flex flex-col shadow-sm shrink-0 print:hidden">
         <div className="hidden md:block p-4 border-b border-slate-100 dark:border-slate-800 text-xs font-black uppercase tracking-wider text-slate-400">
           Restaurant İstatistikleri
         </div>
@@ -520,8 +521,24 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
 
       {/* Right Content Area */}
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+        {/* Print-Only Report Header */}
+        <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-2 mb-4 text-xs text-slate-700">
+          <div>
+            <span className="font-black text-sm text-slate-900 uppercase">
+              {localStorage.getItem('boncore_active_restaurant_name') || localStorage.getItem('boncore_restaurant_name') || 'BONCORE POS'}
+            </span>
+            <span className="mx-2">•</span>
+            <span className="font-bold text-slate-900">
+              {tabs.find(t => t.id === activeTab)?.label || (activeTab === 'stock_report' ? 'Stok & Maliyet Raporu' : activeTab === 'closed_bills' ? 'Kapatılan Adisyonlar' : 'Restaurant İstatistikleri')}
+            </span>
+            <span className="mx-2">•</span>
+            <span>Dönem: {dateRange}</span>
+          </div>
+          <div>Yazdırma: {new Date().toLocaleString('tr-TR')}</div>
+        </div>
+
         {/* Top Action & Date Bar */}
-        <div className="min-h-14 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex flex-wrap items-center justify-between gap-2 shadow-sm shrink-0 relative z-20">
+        <div className="min-h-14 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-6 flex flex-wrap items-center justify-between gap-2 shadow-sm shrink-0 relative z-20 print:hidden">
           <div className="relative">
             <button
               onClick={() => { sound.beep(); setShowDateMenu(!showDateMenu); }}
@@ -566,7 +583,14 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
               <span>İndir</span>
             </button>
             <button
-              onClick={() => { sound.beep(); window.print(); }}
+              onClick={() => {
+                sound.beep();
+                const tabTitle = tabs.find(t => t.id === activeTab)?.label || 'Rapor';
+                printA4Report({
+                  landscape: activeTab === 'stock_report' || activeTab === 'closed_bills' || activeTab === 'complimentary',
+                  title: `BonCore - ${tabTitle} (${dateRange})`
+                });
+              }}
               className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5 text-slate-500" />
@@ -2193,7 +2217,7 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
 
       {/* Add / Edit Stock Item Modal */}
       {showStockModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-fadeIn">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">

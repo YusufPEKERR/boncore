@@ -3210,8 +3210,28 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 				}
 			}
 
-			// 3. Printer ownership check: does this terminal own the target printer?
-			if !isMatch && len(cmdPrinters) > 0 && len(terminals) > 0 {
+			// Check whether cmdTarget refers to a terminal that is currently online so another terminal
+			// sharing a generic printer name (e.g. Microsoft Print to PDF) cannot hijack its command.
+			targetTermOnline := false
+			if cmdTarget != "" && len(terminals) > 0 {
+				cleanCmdTarget := strings.ReplaceAll(cmdTarget, ".", "_")
+				for _, t := range terminals {
+					tID := fmt.Sprintf("%v", t["id"])
+					tTID := fmt.Sprintf("%v", t["terminal_id"])
+					tIP := fmt.Sprintf("%v", t["local_ip"])
+					if tID == cmdTarget || tTID == cmdTarget || (tIP != "" && tIP != "127.0.0.1" && tIP == cmdTarget) ||
+						strings.Contains(tID, cleanCmdTarget) {
+						lastTs := resolveTerminalLastSeen(tenantCode, t)
+						if lastTs > 0 && (nowTs-lastTs) < agentOnlineTimeoutSec {
+							targetTermOnline = true
+						}
+						break
+					}
+				}
+			}
+
+			// 3. Printer ownership check (only when unassigned or target terminal is offline/unresolved)
+			if !isMatch && !targetTermOnline && len(cmdPrinters) > 0 && len(terminals) > 0 {
 				for _, t := range terminals {
 					tID := fmt.Sprintf("%v", t["id"])
 					tTID := fmt.Sprintf("%v", t["terminal_id"])
@@ -3260,16 +3280,38 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 
 		if oldestReqID != "" && oldestCmd != nil {
 			delete(pendingBridgeCommands, oldestReqID)
-			log.Printf("[BRIDGE POLL] Dispatched command %s to terminal %s (action=%s, printers=%v)", oldestReqID, terminalID, oldestCmd["action"], oldestCmd["printers"])
+			ipVal, _ := oldestCmd["ip"].(string)
+			portVal := 2004
+			switch p := oldestCmd["port"].(type) {
+			case int:
+				if p > 0 {
+					portVal = p
+				}
+			case float64:
+				if p > 0 {
+					portVal = int(p)
+				}
+			}
+			timeoutVal := 2.5
+			if t, ok := oldestCmd["timeout"].(float64); ok && t > 0 {
+				timeoutVal = t
+			}
+			printersVal := oldestCmd["printers"]
+			if printersVal == nil {
+				printersVal = []string{}
+			}
+			rawTextVal, _ := oldestCmd["raw_text"].(string)
+
+			log.Printf("[BRIDGE POLL] Dispatched command %s to terminal %s (action=%s, printers=%v)", oldestReqID, terminalID, oldestCmd["action"], printersVal)
 			return c.JSON(fiber.Map{
 				"has_command": true,
 				"req_id":      oldestReqID,
 				"action":      oldestCmd["action"],
-				"ip":          oldestCmd["ip"],
-				"port":        oldestCmd["port"],
-				"timeout":     oldestCmd["timeout"],
-				"printers":    oldestCmd["printers"],
-				"raw_text":    oldestCmd["raw_text"],
+				"ip":          ipVal,
+				"port":        portVal,
+				"timeout":     timeoutVal,
+				"printers":    printersVal,
+				"raw_text":    rawTextVal,
 			})
 		}
 
@@ -3458,57 +3500,57 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 		}
 
 		cleanPrinters := make([]string, 0, len(prList))
-		targetTID := strings.TrimSpace(payload.TerminalID)
+		targetHint := strings.TrimSpace(payload.TerminalID)
 		for _, p := range prList {
 			pStr := strings.TrimSpace(p)
 			if pStr == "" {
 				continue
 			}
 			if strings.Contains(pStr, "::") {
-				parts := strings.Split(pStr, "::")
+				parts := strings.SplitN(pStr, "::", 2)
 				cleanPrinters = append(cleanPrinters, strings.TrimSpace(parts[1]))
-				if targetTID == "" {
-					targetTID = strings.TrimSpace(parts[0])
+				if targetHint == "" {
+					targetHint = strings.TrimSpace(parts[0])
 				}
 			} else {
 				cleanPrinters = append(cleanPrinters, pStr)
 			}
 		}
 
+		isTermOnline := func(t map[string]interface{}, now float64) bool {
+			lastTs := resolveTerminalLastSeen(tenantCode, t)
+			return lastTs > 0 && (now-lastTs) < agentOnlineTimeoutSec
+		}
+		termPrinters := func(t map[string]interface{}) []string {
+			var tPrs []string
+			if rawPrs, ok := t["printers"].([]interface{}); ok {
+				for _, rp := range rawPrs {
+					tPrs = append(tPrs, fmt.Sprintf("%v", rp))
+				}
+			} else if strPrs, ok := t["printers"].([]string); ok {
+				tPrs = strPrs
+			}
+			return tPrs
+		}
+
 		terminalsStateMu.Lock()
 		terminals := loadTerminalsList(db)
 		nowTs := float64(time.Now().Unix())
+		targetTID := ""
 
-		// Resolve target terminal by ID, IP, or owned printer
-		for _, t := range terminals {
-			currID := fmt.Sprintf("%v", t["id"])
-			currTID := fmt.Sprintf("%v", t["terminal_id"])
-			currIP := fmt.Sprintf("%v", t["local_ip"])
-
-			if targetTID != "" && (currID == targetTID || currTID == targetTID || (currIP != "127.0.0.1" && currIP == targetTID)) {
-				targetTID = currID
-				break
-			}
-		}
-
-		// If targetTID still empty, find terminal that owns one of the cleanPrinters
-		if targetTID == "" && len(cleanPrinters) > 0 {
-			for _, t := range terminals {
-				currID := fmt.Sprintf("%v", t["id"])
-				var tPrs []string
-				if rawPrs, ok := t["printers"].([]interface{}); ok {
-					for _, rp := range rawPrs {
-						tPrs = append(tPrs, fmt.Sprintf("%v", rp))
+		// 1. Resolve explicit terminal ID / IP hint (preferring online match first; stale unmatched IP hints fall through)
+		if targetHint != "" {
+			for _, passOnlineOnly := range []bool{true, false} {
+				for _, t := range terminals {
+					if passOnlineOnly && !isTermOnline(t, nowTs) {
+						continue
 					}
-				} else if strPrs, ok := t["printers"].([]string); ok {
-					tPrs = strPrs
-				}
-				for _, cp := range cleanPrinters {
-					for _, tp := range tPrs {
-						if tp == cp {
-							targetTID = currID
-							break
-						}
+					currID := fmt.Sprintf("%v", t["id"])
+					currTID := fmt.Sprintf("%v", t["terminal_id"])
+					currIP := fmt.Sprintf("%v", t["local_ip"])
+					if currID == targetHint || currTID == targetHint || (currIP != "127.0.0.1" && currIP == targetHint) {
+						targetTID = currID
+						break
 					}
 				}
 				if targetTID != "" {
@@ -3517,11 +3559,39 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 			}
 		}
 
-		// If targetTID is still empty, pick the active online terminal
+		// 2. If unresolved or stale IP hint, find terminal that owns one of the cleanPrinters (online first, case-insensitive)
+		if targetTID == "" && len(cleanPrinters) > 0 {
+			for _, passOnlineOnly := range []bool{true, false} {
+				for _, t := range terminals {
+					if passOnlineOnly && !isTermOnline(t, nowTs) {
+						continue
+					}
+					currID := fmt.Sprintf("%v", t["id"])
+					for _, cp := range cleanPrinters {
+						for _, tp := range termPrinters(t) {
+							if strings.EqualFold(tp, cp) {
+								targetTID = currID
+								break
+							}
+						}
+						if targetTID != "" {
+							break
+						}
+					}
+					if targetTID != "" {
+						break
+					}
+				}
+				if targetTID != "" {
+					break
+				}
+			}
+		}
+
+		// 3. If targetTID is still empty, pick an active online terminal
 		if targetTID == "" {
 			for _, t := range terminals {
-				lastTs := resolveTerminalLastSeen(tenantCode, t)
-				if lastTs > 0 && (nowTs-lastTs) < agentOnlineTimeoutSec {
+				if isTermOnline(t, nowTs) {
 					targetTID = fmt.Sprintf("%v", t["id"])
 					break
 				}
@@ -3531,21 +3601,17 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 			targetTID = fmt.Sprintf("%v", terminals[0]["id"])
 		}
 
-		// If no printers specified, take all printers from the target terminal or active terminals
+		// If no printers specified, take all printers from the target terminal
 		if len(cleanPrinters) == 0 {
 			for _, t := range terminals {
 				currID := fmt.Sprintf("%v", t["id"])
 				currTID := fmt.Sprintf("%v", t["terminal_id"])
 				currIP := fmt.Sprintf("%v", t["local_ip"])
 				if targetTID == "" || currID == targetTID || currTID == targetTID || currIP == targetTID {
-					if rawPrs, ok := t["printers"].([]interface{}); ok {
-						for _, rp := range rawPrs {
-							if rps := fmt.Sprintf("%v", rp); rps != "" {
-								cleanPrinters = append(cleanPrinters, rps)
-							}
+					for _, rp := range termPrinters(t) {
+						if rp != "" {
+							cleanPrinters = append(cleanPrinters, rp)
 						}
-					} else if strPrs, ok := t["printers"].([]string); ok {
-						cleanPrinters = append(cleanPrinters, strPrs...)
 					}
 					if len(cleanPrinters) > 0 {
 						break
@@ -3561,6 +3627,9 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 			"tenant_code": tenantCode,
 			"terminal_id": targetTID,
 			"action":      "print_receipt",
+			"ip":          "",
+			"port":        2004,
+			"timeout":     2.5,
 			"printers":    cleanPrinters,
 			"raw_text":    rawText,
 			"created_at":  nowTs,
@@ -3568,9 +3637,9 @@ func RegisterScaleRoutes(group fiber.Router, svc *service.Services) {
 		bridgeMu.Unlock()
 		log.Printf("[BRIDGE PRINT] Enqueued %s for targetTID=%s, cleanPrinters=%v, totalPending=%d", reqID, targetTID, cleanPrinters, len(pendingBridgeCommands))
 
-		// Wait up to 6 seconds for agent to report back
+		// Wait up to 15 seconds for agent to poll, print via Windows spooler, and report back
 		var finalResult map[string]interface{}
-		for i := 0; i < 60; i++ {
+		for i := 0; i < 150; i++ {
 			time.Sleep(100 * time.Millisecond)
 			bridgeMu.Lock()
 			if entry, ok := completedBridgeResults[reqID]; ok && (entry.TenantCode == "" || entry.TenantCode == tenantCode) {
@@ -5241,6 +5310,7 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		if err != nil || tdb == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "İşletme veritabanına bağlanılamadı.")
 		}
+		_ = svc.DBManager.AutoMigrateTenant(tdb)
 		var users []models.StaffUser
 		tdb.Order("id asc").Find(&users)
 		res := make([]fiber.Map, 0, len(users))
@@ -5259,8 +5329,10 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 				"is_active":      u.IsActive,
 				"last_login_at":  lastLogin,
 			}
-			if !repository.IsHashedPinSentinel(u.PinCode) {
+			if !repository.IsHashedPinSentinel(u.PinCode) && strings.TrimSpace(u.PinCode) != "" {
 				entry["pin_code"] = u.PinCode
+			} else if decPin, ok := repository.DecryptStaffPIN(svc.Config, u.PinEncrypted); ok && decPin != "" {
+				entry["pin_code"] = decPin
 			}
 			res = append(res, entry)
 		}
@@ -5284,6 +5356,7 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		if err != nil || tdb == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "İşletme veritabanına bağlanılamadı.")
 		}
+		_ = svc.DBManager.AutoMigrateTenant(tdb)
 		var payload struct {
 			Name     string `json:"name"`
 			Username string `json:"username"`
@@ -5293,14 +5366,30 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		}
 		payload.Role = "manager"
 		_ = c.BodyParser(&payload)
+		if strings.TrimSpace(payload.Name) == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "Personel adı boş bırakılamaz.")
+		}
 		uname := strings.ToLower(strings.TrimSpace(payload.Username))
+		if uname == "" {
+			uname = resolveUniqueStaffUsername(tdb, repository.CleanTenantCode(payload.Name, "personel"), 0)
+		} else if isStaffUsernameTaken(tdb, uname, 0) {
+			return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı zaten kullanılıyor.")
+		}
 		rawPwd := strings.TrimSpace(payload.Password)
 		if rawPwd == "" {
 			rawPwd = generateRandomTempPassword(10)
 		}
 		rawPin := strings.TrimSpace(payload.PinCode)
 		if rawPin == "" {
-			rawPin = generateNumericPin(6)
+			for attempt := 0; attempt < 10; attempt++ {
+				cand := generateNumericPin(4)
+				if !isStaffPinTaken(svc, tdb, cand, 0) {
+					rawPin = cand
+					break
+				}
+			}
+		} else if isStaffPinTaken(svc, tdb, rawPin, 0) {
+			return fiber.NewError(fiber.StatusBadRequest, "Bu PIN kodu başka bir personel tarafından kullanılıyor.")
 		}
 		role, rErr := validateTenantStaffRole(payload.Role)
 		if rErr != nil {
@@ -5315,7 +5404,9 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 			IsActive:     true,
 		}
 		repository.ApplyHashedStaffPin(svc.Config, &newUser, rawPin)
-		tdb.Create(&newUser)
+		if err := tdb.Create(&newUser).Error; err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "Kullanıcı oluşturulamadı: "+err.Error())
+		}
 		return c.JSON(fiber.Map{"status": "ok", "id": newUser.ID, "username": newUser.Username, "temporary_password": rawPwd, "pin_code": rawPin})
 	})
 
@@ -5334,6 +5425,7 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		if err != nil || tdb == nil {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "İşletme veritabanına bağlanılamadı.")
 		}
+		_ = svc.DBManager.AutoMigrateTenant(tdb)
 		var user models.StaffUser
 		if err := tdb.First(&user, uid).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Kullanıcı bulunamadı.")
@@ -5352,13 +5444,18 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		}
 		if payload.NewPin != nil && strings.TrimSpace(*payload.NewPin) != "" {
 			newPin := strings.TrimSpace(*payload.NewPin)
-			user.PinCode = newPin
-			user.PinHash = middleware.HashPassword(newPin)
-			lh := middleware.HashPinLookup(svc.Config, newPin)
-			user.PinLookupHash = &lh
+			if !repository.IsHashedPinSentinel(newPin) {
+				if isStaffPinTaken(svc, tdb, newPin, user.ID) {
+					return fiber.NewError(fiber.StatusBadRequest, "Bu PIN kodu başka bir personel tarafından kullanılıyor.")
+				}
+				repository.ApplyHashedStaffPin(svc.Config, &user, newPin)
+			}
 		}
 		if payload.Username != nil && strings.TrimSpace(*payload.Username) != "" {
 			u := strings.ToLower(strings.TrimSpace(*payload.Username))
+			if isStaffUsernameTaken(tdb, u, user.ID) {
+				return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı başka bir personel tarafından kullanılıyor.")
+			}
 			user.Username = &u
 		}
 		if payload.Name != nil && strings.TrimSpace(*payload.Name) != "" {
@@ -5371,7 +5468,9 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 			}
 			user.Role = validatedRole
 		}
-		tdb.Save(&user)
+		if err := tdb.Save(&user).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Kullanıcı güncellenemedi: "+err.Error())
+		}
 		return c.JSON(fiber.Map{"status": "ok", "message": fmt.Sprintf("%s kullanıcısının bilgileri güncellendi.", user.Name)})
 	})
 
@@ -5543,9 +5642,10 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		})
 	})
 
-	// SaaS Master Admin Expansion Modules (R1 - R7)
+	// SaaS Master Admin Expansion Modules (R1 - R7 + Data & Reports Management)
 	RegisterSaaSFeatureRoutes(group, svc)
 	RegisterSaaSBillingRoutes(group, svc)
 	RegisterSaaSFranchiseRoutes(group, svc)
 	RegisterSaaSBackupQuotaRoutes(group, svc)
+	RegisterSaaSDataMgmtRoutes(group, svc)
 }

@@ -79,6 +79,14 @@ export const FloorView: React.FC<FloorViewProps> = ({
   });
 
   const [selectedTableForAction, setSelectedTableForAction] = useState<Table | null>(null);
+  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== 'undefined' ? window.innerWidth : 1280));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Orders Tab Filter & Sort States
   const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
@@ -114,6 +122,41 @@ export const FloorView: React.FC<FloorViewProps> = ({
 
   const currentArea = (areas || []).find(a => a && a.id === activeAreaId) || (areas || [])[0];
   const displayedTables: Table[] = (currentArea && currentArea.tables) || [];
+
+  const MOBILE_GRID_COLS_CLASS: Record<number, string> = {
+    1: 'grid-cols-1',
+    2: 'grid-cols-2',
+    3: 'grid-cols-3',
+    4: 'grid-cols-4',
+    5: 'grid-cols-5'
+  };
+  const mobileCols = Math.min(5, Math.max(1, Number(currentArea?.mobile_columns || 2)));
+  const isVerticalFlow = currentArea?.table_flow === 'vertical';
+  const activeGridCols =
+    viewportWidth >= 1280
+      ? 6
+      : viewportWidth >= 1024
+      ? 5
+      : viewportWidth >= 768
+      ? 4
+      : viewportWidth >= 640
+      ? 3
+      : mobileCols;
+  const verticalRowCount = Math.max(1, Math.ceil(displayedTables.length / activeGridCols));
+  const floorGridStyle =
+    isVerticalFlow && displayedTables.length > 0
+      ? { gridAutoFlow: 'column' as const, gridTemplateRows: `repeat(${verticalRowCount}, minmax(0, auto))` }
+      : undefined;
+  const mobileGridClass = MOBILE_GRID_COLS_CLASS[mobileCols] || 'grid-cols-2';
+  const mobileGapClass = mobileCols >= 4 ? 'gap-1.5 sm:gap-4' : mobileCols === 3 ? 'gap-2 sm:gap-4' : 'gap-2.5 sm:gap-4';
+  const mobileCardSizeClass =
+    mobileCols >= 4
+      ? 'h-24 sm:h-40 rounded-xl sm:rounded-2xl p-1.5 sm:p-4'
+      : mobileCols === 3
+      ? 'h-28 sm:h-40 rounded-2xl p-2 sm:p-4'
+      : 'h-32 sm:h-40 rounded-2xl p-3 sm:p-4';
+  const mobileTitleClass = mobileCols >= 4 ? 'text-[11px] sm:text-base' : mobileCols === 3 ? 'text-xs sm:text-base' : 'text-base';
+  const mobilePriceClass = mobileCols >= 4 ? 'text-xs sm:text-xl' : mobileCols === 3 ? 'text-sm sm:text-xl' : 'text-xl';
 
   // All open tables across all areas for "Siparişler" tab
   const allOpenTables: OpenTableItem[] = useMemo(() => {
@@ -368,7 +411,10 @@ export const FloorView: React.FC<FloorViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2.5 sm:gap-4">
+              <div
+                style={floorGridStyle}
+                className={`grid ${mobileGridClass} sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 ${mobileGapClass}`}
+              >
                 {displayedTables.map((table) => {
                   const isOccupied = table.status === 'occupied' || table.status === 'bill_printed' || !!table.active_order;
                   const isBillRequested = table.status === 'bill_requested';
@@ -387,7 +433,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
                     <div
                       key={table.id}
                       onClick={() => handleTableClick(table)}
-                      className={`h-32 sm:h-40 rounded-2xl p-3 sm:p-4 flex flex-col justify-between cursor-pointer transition-all duration-150 pos-touch-card relative border shadow-sm hover:shadow-md ${
+                      className={`${mobileCardSizeClass} flex flex-col justify-between cursor-pointer transition-all duration-150 pos-touch-card relative border shadow-sm hover:shadow-md ${
                         isSourceTable
                           ? 'bg-blue-100 dark:bg-blue-950/80 border-blue-500 text-blue-950 dark:text-blue-100 ring-4 ring-blue-500/70 shadow-lg scale-102 z-20 animate-pulse'
                           : isTargetCandidate
@@ -412,7 +458,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
                       <div className="flex items-start justify-between">
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <h3 className="font-extrabold text-base text-slate-900 dark:text-white tracking-tight leading-tight">
+                            <h3 className={`font-extrabold ${mobileTitleClass} text-slate-900 dark:text-white tracking-tight leading-tight truncate`}>
                               {table.name}
                             </h3>
                             {isSourceTable && (
@@ -532,7 +578,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
                               )}
                             </div>
                           ) : (
-                            <div className="text-xl font-black text-slate-950 dark:text-white font-mono tracking-tight">
+                            <div className={`${mobilePriceClass} font-black text-slate-950 dark:text-white font-mono tracking-tight`}>
                               ₺{Number(table.active_order.grand_total || 0).toFixed(2)}
                             </div>
                           )
@@ -551,14 +597,12 @@ export const FloorView: React.FC<FloorViewProps> = ({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                        {isOccupied ? (
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 font-medium min-h-[14px]">
+                        {isOccupied && (
                           <span className="font-mono text-slate-600 dark:text-slate-300 flex items-center gap-1 truncate" title="Masa Açılış Süresi">
                             <Clock className="w-3 h-3 text-slate-400 shrink-0" />
                             <span className="truncate"><ElapsedTimer startIso={table.active_order?.created_at || table.opened_at} fallback="Yeni Açıldı" /></span>
                           </span>
-                        ) : (
-                          <span className="text-[10px] text-slate-400">{currentArea?.name}</span>
                         )}
                       </div>
                     </div>

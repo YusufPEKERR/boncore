@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/boncore/pos-backend/internal/api/middleware"
+	"github.com/boncore/pos-backend/internal/config"
 	"github.com/boncore/pos-backend/internal/models"
 	"github.com/boncore/pos-backend/internal/repository"
 	"github.com/boncore/pos-backend/internal/service"
@@ -136,7 +138,56 @@ func verifyCancelAuthorization(c *fiber.Ctx, svc *service.Services, db *gorm.DB,
 	return false
 }
 
-func serializeStaffUser(u models.StaffUser, includePIN bool) fiber.Map {
+func isStaffUsernameTaken(db *gorm.DB, uname string, excludeID int) bool {
+	var cnt int64
+	q := db.Model(&models.StaffUser{}).Where("LOWER(COALESCE(username, '')) = LOWER(?)", strings.TrimSpace(uname))
+	if excludeID > 0 {
+		q = q.Where("id != ?", excludeID)
+	}
+	q.Count(&cnt)
+	return cnt > 0
+}
+
+func resolveUniqueStaffUsername(db *gorm.DB, base string, excludeID int) string {
+	clean := strings.ToLower(strings.TrimSpace(base))
+	if clean == "" {
+		clean = "personel"
+	}
+	if !isStaffUsernameTaken(db, clean, excludeID) {
+		return clean
+	}
+	for i := 2; i <= 999; i++ {
+		cand := fmt.Sprintf("%s%d", clean, i)
+		if !isStaffUsernameTaken(db, cand, excludeID) {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s_%d", clean, time.Now().Unix()%10000)
+}
+
+func isStaffPinTaken(svc *service.Services, db *gorm.DB, rawPin string, excludeID int) bool {
+	trimmed := strings.TrimSpace(rawPin)
+	if trimmed == "" {
+		return false
+	}
+	lookup := repository.HashPinLookupDigest(svc.Config, trimmed)
+	sentinel := "hashed:" + lookup
+	if len(lookup) >= 24 {
+		sentinel = "hashed:" + lookup[:24]
+	}
+	var cnt int64
+	q := db.Model(&models.StaffUser{}).Where(
+		"(pin_lookup_hash = ? OR pin_code = ? OR pin_code = ?)",
+		lookup, trimmed, sentinel,
+	)
+	if excludeID > 0 {
+		q = q.Where("id != ?", excludeID)
+	}
+	q.Count(&cnt)
+	return cnt > 0
+}
+
+func serializeStaffUser(cfg *config.Config, u models.StaffUser, includePIN bool) fiber.Map {
 	var lastLogin interface{}
 	if u.LastLoginAt != nil {
 		lastLogin = u.LastLoginAt.Format("02.01.2006 15:04")
@@ -156,8 +207,12 @@ func serializeStaffUser(u models.StaffUser, includePIN bool) fiber.Map {
 		"created_at":     createdStr,
 		"pin_configured": hasPin,
 	}
-	if includePIN && !repository.IsHashedPinSentinel(u.PinCode) {
-		m["pin_code"] = u.PinCode
+	if includePIN {
+		if !repository.IsHashedPinSentinel(u.PinCode) && strings.TrimSpace(u.PinCode) != "" {
+			m["pin_code"] = u.PinCode
+		} else if decPin, ok := repository.DecryptStaffPIN(cfg, u.PinEncrypted); ok && decPin != "" {
+			m["pin_code"] = decPin
+		}
 	}
 	return m
 }
@@ -243,12 +298,21 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 
 		verifyStaffLogin := func(u *models.StaffUser, secret string) bool {
 			if u.PasswordHash != nil && *u.PasswordHash != "" {
-				return middleware.VerifyPassword(secret, u.PasswordHash)
+				if middleware.VerifyPassword(secret, u.PasswordHash) {
+					return true
+				}
 			}
-			if u.PinHash != nil && *u.PinHash != "" {
+			secretLookup := middleware.HashPinLookup(svc.Config, secret)
+			if secretLookup != "" && u.PinLookupHash != nil && hmac.Equal([]byte(*u.PinLookupHash), []byte(secretLookup)) {
+				if u.PinHash != nil && *u.PinHash != "" {
+					return middleware.VerifyPassword(secret, u.PinHash)
+				}
+				return true
+			}
+			if u.PinLookupHash == nil && u.PinHash != nil && *u.PinHash != "" {
 				return middleware.VerifyPassword(secret, u.PinHash)
 			}
-			return strings.TrimSpace(u.PinCode) != "" && strings.TrimSpace(u.PinCode) == secret
+			return strings.TrimSpace(u.PinCode) != "" && !repository.IsHashedPinSentinel(u.PinCode) && strings.TrimSpace(u.PinCode) == secret
 		}
 
 		// 3. Direct exact staff username lookup (prioritize hinted tenant if provided, never stop on first wrong password across tenants)
@@ -332,7 +396,7 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 			"access_token": token,
 			"token_type":   "bearer",
 			"expires_at":   exp,
-			"user":         serializeStaffUser(*matchedUser, false),
+			"user":         serializeStaffUser(svc.Config, *matchedUser, false),
 			"restaurant": fiber.Map{
 				"id":     targetTenant.ID,
 				"name":   targetTenant.Name,
@@ -429,7 +493,7 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if err := db.First(&user, claims.Sub).Error; err != nil {
 			return fiber.NewError(fiber.StatusUnauthorized, "Kullanıcı bulunamadı.")
 		}
-		return c.JSON(serializeStaffUser(user, false))
+		return c.JSON(serializeStaffUser(svc.Config, user, false))
 	})
 
 	group.Put("/me", func(c *fiber.Ctx) error {
@@ -472,7 +536,7 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if err := db.Save(&user).Error; err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, "Profil güncellenemedi.")
 		}
-		return c.JSON(fiber.Map{"status": "ok", "user": serializeStaffUser(user, false)})
+		return c.JSON(fiber.Map{"status": "ok", "user": serializeStaffUser(svc.Config, user, false)})
 	})
 
 	group.Post("/change-password", func(c *fiber.Ctx) error {
@@ -492,10 +556,25 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if err := db.First(&user, claims.Sub).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Kullanıcı bulunamadı.")
 		}
-		if !middleware.VerifyPassword(payload.CurrentPassword, user.PasswordHash) {
+		curSecret := strings.TrimSpace(payload.CurrentPassword)
+		newSecret := strings.TrimSpace(payload.NewPassword)
+		if len(newSecret) < 4 {
+			return fiber.NewError(fiber.StatusBadRequest, "Yeni parola en az 4 karakter olmalıdır.")
+		}
+		verified := false
+		if user.PasswordHash != nil && *user.PasswordHash != "" {
+			verified = middleware.VerifyPassword(curSecret, user.PasswordHash)
+		} else if user.PinHash != nil && *user.PinHash != "" {
+			verified = middleware.VerifyPassword(curSecret, user.PinHash)
+		} else if !repository.IsHashedPinSentinel(user.PinCode) && strings.TrimSpace(user.PinCode) != "" {
+			verified = strings.TrimSpace(user.PinCode) == curSecret
+		}
+		if !verified {
 			return fiber.NewError(fiber.StatusBadRequest, "Mevcut parola hatalı.")
 		}
-		db.Model(&user).Update("password_hash", middleware.HashPassword(payload.NewPassword))
+		if err := db.Model(&user).Update("password_hash", middleware.HashPassword(newSecret)).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Parola güncellenemedi: "+err.Error())
+		}
 		return c.JSON(fiber.Map{"status": "success", "message": "Parolanız başarıyla güncellendi."})
 	})
 
@@ -514,7 +593,7 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		}
 		out := make([]fiber.Map, 0, len(staff))
 		for _, u := range staff {
-			out = append(out, serializeStaffUser(u, includePIN))
+			out = append(out, serializeStaffUser(svc.Config, u, includePIN))
 		}
 		return c.JSON(out)
 	})
@@ -531,19 +610,35 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if err := c.BodyParser(&payload); err != nil || strings.TrimSpace(payload.Name) == "" {
 			return fiber.NewError(fiber.StatusBadRequest, "Personel adı boş bırakılamaz.")
 		}
+
+		// Ensure legacy SQLite/PostgreSQL staff_users columns exist before writing
+		_ = svc.DBManager.AutoMigrateTenant(db)
+
+		explicitUsername := false
 		uname := ""
-		if payload.Username != nil {
-			uname = strings.TrimSpace(*payload.Username)
+		if payload.Username != nil && strings.TrimSpace(*payload.Username) != "" {
+			uname = strings.ToLower(strings.TrimSpace(*payload.Username))
+			explicitUsername = true
+		} else {
+			baseUname := repository.CleanTenantCode(payload.Name, "personel")
+			uname = resolveUniqueStaffUsername(db, baseUname, 0)
 		}
-		if uname == "" {
-			uname = repository.CleanTenantCode(payload.Name, "personel")
+
+		if explicitUsername && isStaffUsernameTaken(db, uname, 0) {
+			return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı başka bir personel tarafından kullanılıyor.")
 		}
+
+		trimmedPin := strings.TrimSpace(payload.PinCode)
 		var pwdHash *string
 		if payload.Password != nil && strings.TrimSpace(*payload.Password) != "" {
 			pwdHash = middleware.HashPassword(strings.TrimSpace(*payload.Password))
-		} else if strings.TrimSpace(payload.PinCode) == "" {
+		} else if trimmedPin == "" {
 			return fiber.NewError(fiber.StatusBadRequest, "Şifre veya PIN kodundan en az biri tanımlanmalıdır.")
 		}
+		if trimmedPin != "" && isStaffPinTaken(svc, db, trimmedPin, 0) {
+			return fiber.NewError(fiber.StatusBadRequest, "Bu PIN kodu başka bir personel tarafından kullanılıyor.")
+		}
+
 		active := true
 		if payload.IsActive != nil {
 			active = *payload.IsActive
@@ -559,11 +654,15 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 			Role:         role,
 			IsActive:     active,
 		}
-		repository.ApplyHashedStaffPin(svc.Config, &newUser, payload.PinCode)
+		repository.ApplyHashedStaffPin(svc.Config, &newUser, trimmedPin)
 		if err := db.Create(&newUser).Error; err != nil {
-			return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı veya PIN kodu zaten kullanılıyor.")
+			lowErr := strings.ToLower(err.Error())
+			if strings.Contains(lowErr, "unique") || strings.Contains(lowErr, "duplicate") {
+				return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı veya PIN kodu zaten kullanılıyor.")
+			}
+			return fiber.NewError(fiber.StatusInternalServerError, "Personel oluşturulamadı: "+err.Error())
 		}
-		return c.JSON(fiber.Map{"status": "success", "user": serializeStaffUser(newUser, true)})
+		return c.JSON(fiber.Map{"status": "success", "user": serializeStaffUser(svc.Config, newUser, true)})
 	})
 
 	group.Put("/staff/:user_id", func(c *fiber.Ctx) error {
@@ -574,6 +673,8 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if err := requirePermission(c, svc, db, "", []string{"def_users_manage", "users_manage"}, false, "Personel bilgilerini güncellemek için yönetici yetkisi gereklidir."); err != nil {
 			return err
 		}
+		_ = svc.DBManager.AutoMigrateTenant(db)
+
 		userID, _ := strconv.Atoi(c.Params("user_id"))
 		var user models.StaffUser
 		if err := db.First(&user, userID).Error; err != nil {
@@ -603,11 +704,14 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 			user.Name = strings.TrimSpace(*payload.Name)
 		}
 		if payload.Username != nil && strings.TrimSpace(*payload.Username) != "" {
-			u := strings.TrimSpace(*payload.Username)
+			u := strings.ToLower(strings.TrimSpace(*payload.Username))
+			if isStaffUsernameTaken(db, u, user.ID) {
+				return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı başka bir personel tarafından kullanılıyor.")
+			}
 			user.Username = &u
 		}
-		if payload.Password != nil && *payload.Password != "" {
-			user.PasswordHash = middleware.HashPassword(*payload.Password)
+		if payload.Password != nil && strings.TrimSpace(*payload.Password) != "" {
+			user.PasswordHash = middleware.HashPassword(strings.TrimSpace(*payload.Password))
 		}
 		if payload.Role != nil && *payload.Role != "" {
 			validatedRole, rErr := validateTenantStaffRole(*payload.Role)
@@ -619,14 +723,27 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		if payload.PinCode != nil {
 			trimmedPin := strings.TrimSpace(*payload.PinCode)
 			if trimmedPin != "" && !repository.IsHashedPinSentinel(trimmedPin) && trimmedPin != "••••" && trimmedPin != "Gizli" {
-				repository.ApplyHashedStaffPin(svc.Config, &user, trimmedPin)
+				sameExistingPin := user.PinEncrypted != nil && *user.PinEncrypted != "" &&
+					user.PinLookupHash != nil && *user.PinLookupHash == repository.HashPinLookupDigest(svc.Config, trimmedPin)
+				if !sameExistingPin {
+					if isStaffPinTaken(svc, db, trimmedPin, user.ID) {
+						return fiber.NewError(fiber.StatusBadRequest, "Bu PIN kodu başka bir personel tarafından kullanılıyor.")
+					}
+					repository.ApplyHashedStaffPin(svc.Config, &user, trimmedPin)
+				}
 			}
 		}
 		if payload.IsActive != nil {
 			user.IsActive = *payload.IsActive
 		}
-		db.Save(&user)
-		return c.JSON(fiber.Map{"status": "success", "message": "Personel güncellendi."})
+		if err := db.Save(&user).Error; err != nil {
+			lowErr := strings.ToLower(err.Error())
+			if strings.Contains(lowErr, "unique") || strings.Contains(lowErr, "duplicate") {
+				return fiber.NewError(fiber.StatusBadRequest, "Bu kullanıcı adı veya PIN kodu zaten kullanılıyor.")
+			}
+			return fiber.NewError(fiber.StatusInternalServerError, "Personel güncellenemedi: "+err.Error())
+		}
+		return c.JSON(fiber.Map{"status": "success", "message": "Personel güncellendi.", "user": serializeStaffUser(svc.Config, user, true)})
 	})
 
 	group.Delete("/staff/:user_id", func(c *fiber.Ctx) error {
@@ -864,22 +981,29 @@ func RegisterQRRoutes(group fiber.Router, svc *service.Services) {
 				}
 				calcBOMStock, recipeItems, missingIngredients := service.CalculateBOMStock(p.Name, p.Recipes)
 				hasRecipe := len(recipeItems) > 0
+				trackStock := p.IsStockTracked()
 				hasStockTracking := false
 				var stockVal interface{} = nil
-				if hasRecipe {
-					hasStockTracking = true
-					avail := calcBOMStock
-					_, negAware, _, _ := service.GetProductAvailableStock(nil, p)
-					if negAware < 0 {
-						avail = negAware
+				var reportedMissing []map[string]interface{}
+				if trackStock {
+					reportedMissing = missingIngredients
+					if hasRecipe {
+						hasStockTracking = true
+						avail := calcBOMStock
+						_, negAware, _, _ := service.GetProductAvailableStock(nil, p)
+						if negAware < 0 {
+							avail = negAware
+						}
+						stockVal = avail
+					} else if directIng != nil {
+						hasStockTracking = true
+						stockVal = service.Round3(directIng.CurrentStock)
+					} else if p.AllowNegStock {
+						hasStockTracking = true
+						stockVal = 0.0
 					}
-					stockVal = avail
-				} else if directIng != nil {
-					hasStockTracking = true
-					stockVal = service.Round3(directIng.CurrentStock)
-				} else if p.AllowNegStock {
-					hasStockTracking = true
-					stockVal = 0.0
+				} else {
+					reportedMissing = []map[string]interface{}{}
 				}
 
 				variants := make([]fiber.Map, 0, len(p.Variants))
@@ -910,11 +1034,12 @@ func RegisterQRRoutes(group fiber.Router, svc *service.Services) {
 					"is_vegan":             p.IsVegan,
 					"is_spicy":             p.IsSpicy,
 					"is_available":         p.IsAvailable,
+					"track_stock":          trackStock,
 					"stock_quantity":       stockVal,
 					"has_stock_tracking":   hasStockTracking,
 					"has_recipe":           hasRecipe,
-					"allow_negative_stock": p.AllowNegStock,
-					"missing_ingredients":  missingIngredients,
+					"allow_negative_stock": trackStock && p.AllowNegStock,
+					"missing_ingredients":  reportedMissing,
 					"variants":             variants,
 					"modifier_groups":      mgs,
 				})
@@ -1227,6 +1352,24 @@ func RegisterQRRoutes(group fiber.Router, svc *service.Services) {
 // 3. TABLES & FLOOR PLAN ROUTER (/api/tables)
 // ============================================================================
 
+func normalizeMobileColumns(val int) int {
+	if val < 1 {
+		return 2
+	}
+	if val > 5 {
+		return 5
+	}
+	return val
+}
+
+func normalizeTableFlow(val string) string {
+	low := strings.ToLower(strings.TrimSpace(val))
+	if low == "vertical" || low == "dikey" {
+		return "vertical"
+	}
+	return "horizontal"
+}
+
 func RegisterTablesRoutes(group fiber.Router, svc *service.Services) {
 	group.Get("/areas", func(c *fiber.Ctx) error {
 		db, _, err := getTenantDB(c, svc)
@@ -1367,10 +1510,12 @@ func RegisterTablesRoutes(group fiber.Router, svc *service.Services) {
 			}
 
 			output = append(output, fiber.Map{
-				"id":          area.ID,
-				"name":        area.Name,
-				"order_index": area.OrderIndex,
-				"tables":      tablesData,
+				"id":             area.ID,
+				"name":           area.Name,
+				"order_index":    area.OrderIndex,
+				"mobile_columns": normalizeMobileColumns(area.MobileColumns),
+				"table_flow":     normalizeTableFlow(area.TableFlow),
+				"tables":         tablesData,
 			})
 		}
 
@@ -1887,10 +2032,29 @@ func RegisterTablesRoutes(group fiber.Router, svc *service.Services) {
 		if payload.OrderIndex != nil {
 			idx = *payload.OrderIndex
 		}
-		area := models.Area{Name: payload.Name, OrderIndex: idx}
-		db.Create(&area)
+		mobileCols := 2
+		if payload.MobileColumns != nil {
+			mobileCols = normalizeMobileColumns(*payload.MobileColumns)
+		}
+		tableFlow := "horizontal"
+		if payload.TableFlow != nil {
+			tableFlow = normalizeTableFlow(*payload.TableFlow)
+		}
+		area := models.Area{Name: payload.Name, OrderIndex: idx, MobileColumns: mobileCols, TableFlow: tableFlow}
+		if err := db.Create(&area).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Bölge oluşturulamadı: "+err.Error())
+		}
 		_ = svc.Broadcaster.BroadcastAll(tenantCode, "AREAS_UPDATED", fiber.Map{"area_id": area.ID})
-		return c.JSON(fiber.Map{"status": "success", "area": fiber.Map{"id": area.ID, "name": area.Name}})
+		return c.JSON(fiber.Map{
+			"status": "success",
+			"area": fiber.Map{
+				"id":             area.ID,
+				"name":           area.Name,
+				"order_index":    area.OrderIndex,
+				"mobile_columns": normalizeMobileColumns(area.MobileColumns),
+				"table_flow":     normalizeTableFlow(area.TableFlow),
+			},
+		})
 	})
 
 	group.Put("/areas/reorder", func(c *fiber.Ctx) error {
@@ -1937,13 +2101,33 @@ func RegisterTablesRoutes(group fiber.Router, svc *service.Services) {
 		if err := db.First(&area, areaID).Error; err != nil {
 			return fiber.NewError(fiber.StatusNotFound, "Bölge bulunamadı.")
 		}
-		area.Name = payload.Name
+		if strings.TrimSpace(payload.Name) != "" {
+			area.Name = strings.TrimSpace(payload.Name)
+		}
 		if payload.OrderIndex != nil {
 			area.OrderIndex = *payload.OrderIndex
 		}
-		db.Save(&area)
+		if payload.MobileColumns != nil {
+			area.MobileColumns = normalizeMobileColumns(*payload.MobileColumns)
+		}
+		if payload.TableFlow != nil {
+			area.TableFlow = normalizeTableFlow(*payload.TableFlow)
+		}
+		if err := db.Save(&area).Error; err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "Bölge güncellenemedi: "+err.Error())
+		}
 		_ = svc.Broadcaster.BroadcastAll(tenantCode, "AREAS_UPDATED", fiber.Map{"area_id": areaID})
-		return c.JSON(fiber.Map{"status": "success", "message": "Bölge güncellendi."})
+		return c.JSON(fiber.Map{
+			"status":  "success",
+			"message": "Bölge güncellendi.",
+			"area": fiber.Map{
+				"id":             area.ID,
+				"name":           area.Name,
+				"order_index":    area.OrderIndex,
+				"mobile_columns": normalizeMobileColumns(area.MobileColumns),
+				"table_flow":     normalizeTableFlow(area.TableFlow),
+			},
+		})
 	})
 
 	group.Delete("/areas/:area_id", func(c *fiber.Ctx) error {
@@ -2160,7 +2344,8 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 				if !allItems && !p.IsAvailable {
 					continue
 				}
-				stockQty := 0.0
+				trackStock := p.IsStockTracked()
+				var stockQty interface{} = nil
 				unitLabel := "Adet"
 				directIng := allIngs[service.NormalizeStockName(p.Name)]
 				if directIng != nil && directIng.Unit != "" {
@@ -2169,15 +2354,26 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 
 				calcBOMStock, recipeItems, missingIngredients := service.CalculateBOMStock(p.Name, p.Recipes)
 				hasRecipe := len(recipeItems) > 0
-				if hasRecipe {
-					stockQty = calcBOMStock
-					unitLabel = "Adet"
-					_, negAware, _, _ := service.GetProductAvailableStock(nil, p)
-					if negAware < 0 {
-						stockQty = negAware
+				hasStockTracking := false
+				if trackStock {
+					var numStock float64 = 0.0
+					if hasRecipe {
+						hasStockTracking = true
+						numStock = calcBOMStock
+						unitLabel = "Adet"
+						_, negAware, _, _ := service.GetProductAvailableStock(nil, p)
+						if negAware < 0 {
+							numStock = negAware
+						}
+					} else if directIng != nil {
+						hasStockTracking = true
+						numStock = service.Round3(directIng.CurrentStock)
+					} else if p.AllowNegStock {
+						hasStockTracking = true
 					}
-				} else if directIng != nil {
-					stockQty = service.Round3(directIng.CurrentStock)
+					stockQty = numStock
+				} else {
+					missingIngredients = []map[string]interface{}{}
 				}
 
 				variants := make([]fiber.Map, 0, len(p.Variants))
@@ -2230,17 +2426,19 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 					"vat_rate":            p.VatRate,
 					"station":             station,
 					"order_index":         p.OrderIndex,
-					"unit":                unitLabel,
-					"stock_quantity":      stockQty,
-					"has_recipe":          hasRecipe,
-					"recipe_items":        recipeItems,
-					"missing_ingredients": missingIngredients,
-					"image_url":           p.ImageURL,
-					"calories":            p.Calories,
-					"allergens":           allergens,
+					"unit":                 unitLabel,
+					"track_stock":          trackStock,
+					"has_stock_tracking":   hasStockTracking,
+					"stock_quantity":       stockQty,
+					"has_recipe":           hasRecipe,
+					"recipe_items":         recipeItems,
+					"missing_ingredients":  missingIngredients,
+					"image_url":            p.ImageURL,
+					"calories":             p.Calories,
+					"allergens":            allergens,
 					"is_vegan":             p.IsVegan,
 					"is_spicy":             p.IsSpicy,
-					"allow_negative_stock": p.AllowNegStock,
+					"allow_negative_stock": trackStock && p.AllowNegStock,
 					"is_available":         p.IsAvailable,
 					"show_in_pos":         p.ShowInPos,
 					"variants":            variants,
@@ -2434,6 +2632,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 			Station            string   `json:"station"`
 			IsAvailable        *bool    `json:"is_available"`
 			ShowInPos          *bool    `json:"show_in_pos"`
+			TrackStock         *bool    `json:"track_stock"`
 			Unit               string   `json:"unit"`
 			StockQuantity      float64  `json:"stock_quantity"`
 			AllowNegativeStock *bool    `json:"allow_negative_stock"`
@@ -2451,8 +2650,12 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 		if payload.ShowInPos != nil {
 			showPos = *payload.ShowInPos
 		}
+		trackStock := true
+		if payload.TrackStock != nil {
+			trackStock = *payload.TrackStock
+		}
 		allowNeg := false
-		if payload.AllowNegativeStock != nil {
+		if trackStock && payload.AllowNegativeStock != nil {
 			allowNeg = *payload.AllowNegativeStock
 		}
 		vatRate := 10.0
@@ -2470,12 +2673,13 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 			Station:       station,
 			IsAvailable:   avail,
 			ShowInPos:     showPos,
+			TrackStock:    &trackStock,
 			AllowNegStock: allowNeg,
 		}
 		if err := db.Create(&prod).Error; err != nil {
 			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("Ürün oluşturulamadı: %v", err))
 		}
-		if strings.TrimSpace(prod.Name) != "" {
+		if trackStock && strings.TrimSpace(prod.Name) != "" {
 			var directIng models.Ingredient
 			unitStr := strings.TrimSpace(payload.Unit)
 			if unitStr == "" {
@@ -2487,7 +2691,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 					directIng.Unit = unitStr
 				}
 				db.Save(&directIng)
-			} else if payload.StockQuantity != 0 || payload.Unit != "" {
+			} else {
 				db.Create(&models.Ingredient{
 					Name:         strings.TrimSpace(prod.Name),
 					Unit:         unitStr,
@@ -2573,8 +2777,14 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 		if v, ok := payload["allow_negative_stock"].(bool); ok {
 			prod.AllowNegStock = v
 		}
+		if v, ok := payload["track_stock"].(bool); ok {
+			prod.TrackStock = &v
+			if !v {
+				prod.AllowNegStock = false
+			}
+		}
 		db.Save(&prod)
-		if strings.TrimSpace(prod.Name) != "" {
+		if prod.IsStockTracked() && strings.TrimSpace(prod.Name) != "" {
 			stockVal, hasStock := payload["stock_quantity"].(float64)
 			unitStr, hasUnit := payload["unit"].(string)
 			unitStr = strings.TrimSpace(unitStr)

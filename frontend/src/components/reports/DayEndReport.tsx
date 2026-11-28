@@ -8,7 +8,7 @@ import {
 import { api } from '../../services/api';
 import { sound } from '../../services/sound';
 import { useWebSocket } from '../../services/websocket';
-import { printThermalSlipById } from '../../utils/printReceipt';
+import { printThermalSlipById, printA4Report } from '../../utils/printReceipt';
 import { buildCsvContent, downloadCsv } from '../../utils/csv';
 import { getTRDateString } from '../../utils/format';
 import { StaffUser } from '../../types';
@@ -241,25 +241,39 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-full h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 p-4 md:p-6 pb-28 space-y-6">
+    <div className="printable-report-root flex-1 flex flex-col min-h-full h-full overflow-y-auto bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 p-4 md:p-6 pb-28 space-y-6">
       {/* Toast Notice */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg font-bold text-xs flex items-center gap-2 animate-bounce">
+        <div className="fixed bottom-6 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-lg font-bold text-xs flex items-center gap-2 animate-bounce print:hidden">
           <CheckCircle2 className="w-4 h-4" />
           <span>{toastMessage}</span>
         </div>
       )}
 
+      {/* Print-Only Header Summary */}
+      <div className="hidden print:flex items-center justify-between border-b-2 border-slate-900 pb-2 text-xs text-slate-700">
+        <div>
+          <span className="font-black text-sm text-slate-900 uppercase">
+            {localStorage.getItem('boncore_active_restaurant_name') || localStorage.getItem('boncore_restaurant_name') || 'BONCORE POS'}
+          </span>
+          <span className="mx-2">•</span>
+          <span>Z No: {report?.z_report_no || '-'}</span>
+          <span className="mx-2">•</span>
+          <span>Tarih: {report?.formatted_date || selectedDate}</span>
+        </div>
+        <div>Yazdırma: {new Date().toLocaleString('tr-TR')}</div>
+      </div>
+
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1">
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-1 print:hidden">
             <span>Raporlar</span>
             <ChevronRight className="w-3.5 h-3.5" />
             <span className="text-brand-600 font-bold">Gün Sonu Raporu (Z)</span>
           </div>
           <h1 className="text-xl md:text-2xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
-            <Receipt className="w-6 h-6 text-brand-600" />
+            <Receipt className="w-6 h-6 text-brand-600 print:hidden" />
             Mali Gün Sonu Raporu (Z Raporu)
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -268,7 +282,7 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
         </div>
 
         {/* Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap print:hidden">
           {/* Date Picker */}
           <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs shadow-xs">
             <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -310,9 +324,23 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
           <button
             onClick={() => {
               sound.beep();
+              printA4Report({
+                landscape: false,
+                title: `BonCore - Gun Sonu Z Raporu (${report?.formatted_date || selectedDate})`
+              });
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-500" />
+            <span>A4 Yazdır</span>
+          </button>
+
+          <button
+            onClick={() => {
+              sound.beep();
               setIsThermalReceiptOpen(true);
             }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white shadow-sm transition"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white shadow-sm transition cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Termal Z Fişi</span>
@@ -347,7 +375,7 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
       </div>
 
       {/* Önceki Gün Sonu Raporları Hızlı Seçim Barı */}
-      <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-2">
+      <div className="bg-white dark:bg-slate-900 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs space-y-2 print:hidden">
         <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-2">
             <Archive className="w-4 h-4 text-purple-600" />
@@ -544,7 +572,7 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
       </div>
 
       {/* Tabs Bar */}
-      <div className="bg-white dark:bg-slate-900 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0 my-2 relative z-10">
+      <div className="bg-white dark:bg-slate-900 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0 my-2 relative z-10 print:hidden">
         {[
           { id: 'payments', label: '1. Ödeme Yöntemleri Dağılımı' },
           { id: 'cash', label: '2. Kasa & Nakit Akışı' },
@@ -888,7 +916,7 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
 
       {/* Close Register Confirmation Modal */}
       {isCloseRegisterModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 animate-scaleUp">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-brand-600 font-black text-sm">
@@ -1065,7 +1093,7 @@ export const DayEndReport: React.FC<DayEndReportProps> = ({ currentUser }) => {
 
       {/* History Archive Modal */}
       {isHistoryModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 max-w-2xl w-full border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2 text-slate-900 dark:text-white font-extrabold text-sm">

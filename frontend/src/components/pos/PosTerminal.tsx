@@ -9,7 +9,7 @@ import {
 import { Category, Product, OrderItem, Table, Order, StaffUser, Area } from '../../types';
 import { sound } from '../../services/sound';
 import { api } from '../../services/api';
-import { localHardware, sanitizePrinterConfigs } from '../../services/localHardware';
+import { localHardware, applyServerPrinterConfigs } from '../../services/localHardware';
 import { useWebSocket } from '../../services/websocket';
 import { ProductModifierModal } from './ProductModifierModal';
 import { printThermalReceipt } from '../fiscal/FiscalModal';
@@ -417,8 +417,7 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
         broadcastPermissionsUpdate(mergedPerms);
       }
       if (data.printer_configs && Array.isArray(data.printer_configs)) {
-        const cleanConfigs = sanitizePrinterConfigs(data.printer_configs);
-        localStorage.setItem('boncore_printer_configs', JSON.stringify(cleanConfigs));
+        applyServerPrinterConfigs(data.printer_configs);
       }
     } catch (err) {
       let cachedDiscounts = defaultPosDiscounts;
@@ -514,7 +513,7 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
 
   // Helper to compute live stock subtracting unsaved items currently in cart
   const getEffectiveProductStock = (product: Product): number | null => {
-    if (product.stock_quantity === undefined || product.stock_quantity === null) {
+    if (product.track_stock === false || product.stock_quantity === undefined || product.stock_quantity === null) {
       return null;
     }
     const unsavedInCart = cartItems
@@ -530,6 +529,9 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
     mode: 'add' | 'set' = 'add',
     onContinueCallback?: () => void
   ): boolean => {
+    if (product.track_stock === false) {
+      return true;
+    }
     const unsavedInCart = cartItems
       .filter(i => !i.id && !i.is_voided && i.product_id === product.id)
       .reduce((sum, i) => sum + Number(i.quantity), 0);
@@ -1215,21 +1217,38 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
   };
 
   const getAvailablePrintersList = (currentTerminals?: any[]): string[] => {
-    const selected = localHardware.getSelectedPrinters() || [];
-    const list = [...selected];
     const terms = currentTerminals || scaleTerminals || [];
+
+    // 1. Öncelik: Termal Yazıcılar bölümünde 'Adisyon' seçili olan ve şu an erişilebilen yazıcılar (fiziksel + sanal)
+    const adisyonSelected = localHardware.getAdisyonPrinterConfigs()
+      .map(c => c.target_printer)
+      .filter(Boolean);
+    const uniqueAdisyon = Array.from(new Set<string>(adisyonSelected));
+    const onlineAdisyon = uniqueAdisyon.filter(pr => getPrinterStatus(pr, terms).isOnline);
+    if (onlineAdisyon.length > 0) {
+      return onlineAdisyon;
+    }
+
+    // 2. Erişim yoksa: tüm çevrimiçi terminallerdeki kullanılabilen yazıcılar (fiziksel + sanal)
+    const onlinePool = localHardware.getOnlinePrinters(terms);
+    if (onlinePool.length > 0) {
+      return onlinePool;
+    }
+
+    // 3. Hiçbir terminal çevrimiçi değilse bilinen tüm yazıcıları (çevrimdışı göstergesiyle) listele
+    const fallbackList = [...uniqueAdisyon, ...(localHardware.getSelectedPrinters() || [])];
     terms.forEach(t => {
       if (t.printers && Array.isArray(t.printers)) {
         const ipAddr = (t as any).local_ip || t.id;
         t.printers.forEach((pName: string) => {
           const qualified = `${ipAddr}::${pName}`;
-          if (!list.includes(qualified) && !list.includes(pName)) {
-            list.push(qualified);
+          if (!fallbackList.includes(qualified) && !fallbackList.includes(pName)) {
+            fallbackList.push(qualified);
           }
         });
       }
     });
-    return list;
+    return Array.from(new Set<string>(fallbackList));
   };
 
   // Yazıcı modalı açıkken terminallerin anlık online/offline durumlarını takip et
@@ -1256,6 +1275,10 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
       return;
     }
 
+    if (localHardware.getPrinterConfigs().length === 0) {
+      await localHardware.syncPrinterConfigsFromServer();
+    }
+
     // Terminalleri anında tazeleyelim ki online/offline durumları tam güncel olsun
     let currentTerms = scaleTerminals;
     try {
@@ -1266,32 +1289,30 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
       }
     } catch {}
 
-    const allPrinters = getAvailablePrintersList(currentTerms);
-    if (!allPrinters || allPrinters.length === 0) {
+    // 1. Öncelik: Termal Yazıcılar bölümünde 'Adisyon' seçili olan ve erişilebilen yazıcılar (fiziksel + sanal)
+    const adisyonSelected = localHardware.getAdisyonPrinterConfigs()
+      .map(c => c.target_printer)
+      .filter(Boolean);
+    const onlineAdisyonTargets = Array.from(new Set<string>(adisyonSelected)).filter(pr =>
+      getPrinterStatus(pr, currentTerms).isOnline
+    );
+
+    if (onlineAdisyonTargets.length > 0) {
+      await executePrintBill(onlineAdisyonTargets);
+      return;
+    }
+
+    // 2. Adisyon seçili yazıcılara erişim yoksa tüm kullanılabilen yazıcıları (fiziksel + sanal) göster
+    const usablePrinters = getAvailablePrintersList(currentTerms);
+    if (!usablePrinters || usablePrinters.length === 0) {
       sound.warning();
-      showToast('Tanımlı veya bağlı yazıcı bulunamadı! Lütfen Ayarlar > Yazıcılar menüsünden en az bir yazıcı seçin veya donanım ajanını çalıştırın.', 'error');
+      showToast('Tanımlı veya bağlı yazıcı bulunamadı! Lütfen Ayarlar > Termal Yazıcılar bölümünden kontrol edin.', 'error');
       return;
     }
 
-    // Adisyon kutucuğu işaretlenmiş yazıcıları al
-    const adisyonConfigs = localHardware.getAdisyonPrinterConfigs();
-    const adisyonPrinters = adisyonConfigs.map(c => c.target_printer).filter(Boolean);
-    const targetPrinters = adisyonPrinters.length > 0 ? adisyonPrinters : (localHardware.getSelectedPrinters() || []);
-
-    // Bu hedef yazıcıların online olanlarını filtrele
-    const onlineTargets = (targetPrinters || []).filter(pr => getPrinterStatus(pr, currentTerms).isOnline);
-
-    // Eğer en az bir adisyon yazıcısı online ise doğrudan o yazıcı(lar)a yazdır!
-    // Birden fazla adisyon yazıcısı seçilmişse tümüne aynı anda fiş çıkar
-    if (onlineTargets.length > 0) {
-      await executePrintBill(onlineTargets);
-      return;
-    }
-
-    // Garsona seçili yazıcılardan hangisinde yazdıracağını seçtirmek için modalı aç
     setPrinterModalMode('print_bill');
     setPendingFastPayMethod(null);
-    setAvailablePrinters(allPrinters);
+    setAvailablePrinters(usablePrinters);
     setIsPrinterSelectModalOpen(true);
   };
 
@@ -1339,7 +1360,9 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
       // 1. Backend üzerinden adisyonu yazdırıldı olarak işaretle ve ESC/POS fişini al
       await api.printTableBill(targetOrderId, currentUser?.name);
 
-      // 2. Seçilen yazıcı(lar) üzerinden çıktıyı tetikle
+      // 2. Seçilen yazıcı(lar) üzerinden çıktıyı tetikle (tarayıcıdan PDF indirme yok)
+      let printSuccess = false;
+      let lastPrintError = '';
       try {
         let fiscalDoc: any = null;
         try {
@@ -1387,24 +1410,33 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
           const cfg = allConfigs.find(c => c.target_printer === prKey || c.id === prKey);
           const copies = Math.max(1, cfg?.settings?.copies?.table_order || 1);
           for (let copyIdx = 0; copyIdx < copies; copyIdx++) {
-            await printThermalReceipt(fiscalDoc, [prKey]);
+            const pRes = await printThermalReceipt(fiscalDoc, [prKey], { allowBrowserFallback: false });
+            if (pRes.success) {
+              printSuccess = true;
+            } else if (pRes.error) {
+              lastPrintError = pRes.error;
+            }
           }
         }
-      } catch (printErr) {
-        console.warn('Adisyon fiş yazdırma önizleme uyarısı:', printErr);
+      } catch (printErr: any) {
+        lastPrintError = printErr?.message || 'Yazdırma hatası.';
+        console.warn('Adisyon fiş yazdırma uyarısı:', printErr);
       }
 
-      // 3. Masayı yerel state'de yazdırıldı durumuna al
-      if (activeTable) {
-        activeTable.status = 'bill_printed';
+      if (printSuccess) {
+        if (activeTable) {
+          activeTable.status = 'bill_printed';
+        }
+        const labelText = printersToUse.length === 1
+          ? formatPrinterLabel(printersToUse[0]).name
+          : `${printersToUse.length} Yazıcıya`;
+        showToast(`Adisyon "${labelText}" yazıcısına başarıyla gönderildi.`, 'success');
+        onRefreshData();
+        onBackToTables();
+      } else {
+        sound.warning();
+        showToast(lastPrintError || 'Yazıcıdan çıktı alınamadı. Lütfen donanım köprüsü ve yazıcı bağlantısını kontrol edin.', 'error');
       }
-
-      const labelText = printersToUse.length === 1
-        ? formatPrinterLabel(printersToUse[0]).name
-        : `${printersToUse.length} Yazıcıya`;
-      showToast(`Adisyon "${labelText}" yazıcısına başarıyla gönderildi. Masalar ekranında "Yazdırıldı" işareti görüntülenecektir.`, 'success');
-      onRefreshData();
-      onBackToTables();
     } catch (err: any) {
       showToast(err.message || 'Adisyon yazdırılırken bir hata oluştu.', 'error');
       sound.warning();
@@ -1421,6 +1453,10 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
     }
     sound.beep();
 
+    if (localHardware.getPrinterConfigs().length === 0) {
+      await localHardware.syncPrinterConfigsFromServer();
+    }
+
     // 1. Terminalleri tazeleyelim ki anlık online/offline durumları kesin olsun
     let currentTerms = scaleTerminals;
     try {
@@ -1431,27 +1467,26 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
       }
     } catch {}
 
-    // 2. Varsayılan / seçili yazıcıları al ve çevrimiçi olanları filtrele
-    const activePrinters = localHardware.getSelectedPrinters();
-    const onlineSelectedPrinters = (activePrinters || []).filter(pr => getPrinterStatus(pr, currentTerms).isOnline);
+    // 2. Öncelik: Termal Yazıcılar bölümünde 'Adisyon' seçili olan ve erişilebilen yazıcılar (fiziksel + sanal)
+    const adisyonSelected = localHardware.getAdisyonPrinterConfigs()
+      .map(c => c.target_printer)
+      .filter(Boolean);
+    const onlineAdisyonTargets = Array.from(new Set<string>(adisyonSelected)).filter(pr =>
+      getPrinterStatus(pr, currentTerms).isOnline
+    );
 
-    const isMissingDefault = !activePrinters || activePrinters.length === 0;
-    const isDefaultOfflineOrNoConnection = onlineSelectedPrinters.length === 0;
-
-    // KURAL: Eğer yazıcı bağlantısı yoksa, varsayılan yazıcı seçilmemişse veya varsayılan yazıcı çevrimdışı ise:
-    // Yazıcı seçtir (aynı yazdır butonundaki gibi)
-    if (isMissingDefault || isDefaultOfflineOrNoConnection) {
-      setIsFastPayModalOpen(false);
-      setPrinterModalMode('fast_pay');
-      setPendingFastPayMethod(method);
-      const allPrs = getAvailablePrintersList(currentTerms);
-      setAvailablePrinters(allPrs);
-      setIsPrinterSelectModalOpen(true);
+    if (onlineAdisyonTargets.length > 0) {
+      await executeFastPayment(method, onlineAdisyonTargets);
       return;
     }
 
-    // Varsayılan yazıcı mevcut ve çevrimiçi -> Doğrudan tahsil et ve fiş yazdır
-    await executeFastPayment(method, onlineSelectedPrinters);
+    // Adisyon seçili yazıcılara erişim yoksa tüm kullanılabilen yazıcıları (fiziksel + sanal) göster
+    const allUsable = getAvailablePrintersList(currentTerms);
+    setIsFastPayModalOpen(false);
+    setPrinterModalMode('fast_pay');
+    setPendingFastPayMethod(method);
+    setAvailablePrinters(allUsable);
+    setIsPrinterSelectModalOpen(true);
   };
 
   const executeFastPayment = async (method: 'cash' | 'credit_card', printersToUse: string[]) => {
@@ -1577,10 +1612,12 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
               const cfg = allConfigs.find(c => c.target_printer === prKey || c.id === prKey);
               const copies = Math.max(1, cfg?.settings?.copies?.post_payment || cfg?.settings?.copies?.table_order || 1);
               for (let copyIdx = 0; copyIdx < copies; copyIdx++) {
-                await printThermalReceipt(fiscalDoc, [prKey]);
+                const pRes = await printThermalReceipt(fiscalDoc, [prKey], { allowBrowserFallback: false });
+                if (pRes.success) {
+                  printSuccess = true;
+                }
               }
             }
-            printSuccess = true;
           }
         } catch (printErr: any) {
           console.warn('Hızlı ödeme fiş yazdırma uyarısı:', printErr);
@@ -1719,8 +1756,7 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
         broadcastPermissionsUpdate(mergedPerms);
       }
       if (data.printer_configs && Array.isArray(data.printer_configs)) {
-        const cleanConfigs = sanitizePrinterConfigs(data.printer_configs);
-        localStorage.setItem('boncore_printer_configs', JSON.stringify(cleanConfigs));
+        applyServerPrinterConfigs(data.printer_configs);
       }
     }
 

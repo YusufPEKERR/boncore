@@ -5,7 +5,7 @@ import {
   Clock, DollarSign, ArrowRight, X, Phone, Mail, MapPin,
   QrCode, Tv, Bike, Globe, Receipt, Package, Award,
   Check, ToggleLeft, ToggleRight, Sparkles, Monitor, Calendar,
-  TrendingUp, CheckCheck, XCircle, RotateCcw
+  TrendingUp, CheckCheck, XCircle, RotateCcw, Database
 } from 'lucide-react';
 import { sound } from '../../services/sound';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -14,6 +14,7 @@ interface MasterTenantsViewProps {
   tenants: any[];
   onRefresh: () => void;
   onSelectTenantUsers: (tenantId: number) => void;
+  onSelectTenantData?: (tenantId: number) => void;
   onImpersonateTenant: (tenant: any) => void;
   openAddModalOnMount?: boolean;
   onAddModalOpened?: () => void;
@@ -187,6 +188,7 @@ export const MasterTenantsView: React.FC<MasterTenantsViewProps> = ({
   tenants,
   onRefresh,
   onSelectTenantUsers,
+  onSelectTenantData,
   onImpersonateTenant,
   openAddModalOnMount,
   onAddModalOpened
@@ -685,14 +687,26 @@ export const MasterTenantsView: React.FC<MasterTenantsViewProps> = ({
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <button
-                        onClick={() => { sound.beep(); onSelectTenantUsers(tenant.id); }}
-                        className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-700"
-                        title="Bu restoranın personel kullanıcılarını ve şifrelerini yönet"
-                      >
-                        <Users className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Kullanıcılar & Şifre</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          onClick={() => { sound.beep(); onSelectTenantUsers(tenant.id); }}
+                          className="px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-slate-700"
+                          title="Bu restoranın personel kullanıcılarını ve şifrelerini yönet"
+                        >
+                          <Users className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Kullanıcılar & Şifre</span>
+                        </button>
+                        {onSelectTenantData && (
+                          <button
+                            onClick={() => { sound.beep(); onSelectTenantData(tenant.id); }}
+                            className="px-2.5 py-1 rounded-xl bg-rose-950/50 hover:bg-rose-900/70 text-rose-200 hover:text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer border border-rose-800/60"
+                            title="Bu restoranın raporlarını düzenle / sil veya menü & verilerini sıfırla"
+                          >
+                            <Database className="w-3.5 h-3.5 text-rose-400" />
+                            <span>Veri & Raporlar</span>
+                          </button>
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
