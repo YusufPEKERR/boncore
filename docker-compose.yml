@@ -38,7 +38,9 @@ services:
     container_name: boncore_backend
     restart: always
     environment:
-      - AUTH_SECRET_KEY=${AUTH_SECRET_KEY:?AUTH_SECRET_KEY must be set}
+      - BONCORE_ENV=production
+      - BONCORE_SECRET_KEY=${BONCORE_SECRET_KEY:?BONCORE_SECRET_KEY must be set}
+      - BONCORE_MASTER_PASSWORD=${BONCORE_MASTER_PASSWORD:?BONCORE_MASTER_PASSWORD must be set}
       - MASTER_DATABASE_URL=postgres://${POSTGRES_USER:-boncore_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-boncore_db}?sslmode=disable
       - REDIS_URL=redis://redis:6379/0
       - PORT=8000

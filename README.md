@@ -169,7 +169,8 @@ Kök `docker-compose.yml`, parolaları sabit kodlamak yerine zorunlu ortam deği
 
 ```bash
 export POSTGRES_PASSWORD="guclu-postgres-parolasi"
-export AUTH_SECRET_KEY="guclu-jwt-hmac-anahtari"
+export BONCORE_SECRET_KEY="guclu-jwt-hmac-anahtari"
+export BONCORE_MASTER_PASSWORD="guclu-master-admin-parolasi"
 docker compose up -d --build
 ```
 

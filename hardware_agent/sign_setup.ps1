@@ -36,10 +36,7 @@ try {
 # Sign files
 $filesToSign = @(
     "hardware_agent\BonCoreAgent.exe",
-    "hardware_agent\dist\BonCoreAgent.exe",
-    "hardware_agent\dist\BonCoreDonanimKoprusuSetup.exe",
-    "hardware_agent\BonCoreDonanimKoprusuSetup.exe",
-    "backend\app\static\hardware_agent\BonCoreDonanimKoprusuSetup.exe"
+    "hardware_agent\BonCoreDonanimKoprusuSetup.exe"
 )
 
 foreach ($f in $filesToSign) {

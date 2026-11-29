@@ -44,7 +44,7 @@ def find_npm():
     return npm_path or "npm"
 
 def kill_proc_tree(proc):
-    """Süreç ve tüm alt çocuk süreçlerini (uvicorn worker vb.) temiz bir şekilde sonlandırır."""
+    """Süreç ve tüm alt çocuk süreçlerini temiz bir şekilde sonlandırır."""
     if not proc:
         return
     try:
@@ -55,12 +55,32 @@ def kill_proc_tree(proc):
     except Exception:
         pass
 
+def latest_mtime(paths, extensions=None):
+    """Verilen dosya veya dizinlerdeki en güncel değişiklik zamanını döndürür."""
+    newest = 0.0
+    for p in paths:
+        if os.path.isfile(p):
+            newest = max(newest, os.path.getmtime(p))
+        elif os.path.isdir(p):
+            for root, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", ".git", ".vite")]
+                for fname in files:
+                    if extensions and not fname.endswith(extensions):
+                        continue
+                    fpath = os.path.join(root, fname)
+                    try:
+                        newest = max(newest, os.path.getmtime(fpath))
+                    except OSError:
+                        pass
+    return newest
+
 def main():
     print("=" * 60)
     print("  🚀 BONCORE RESTORAN POS & YÖNETİM SİSTEMİ BAŞLATICI")
     print("=" * 60)
 
     ensure_environment_path()
+    force_rebuild = "--rebuild" in sys.argv
     base_dir = os.path.dirname(os.path.abspath(__file__))
     backend_go_dir = os.path.join(base_dir, "backend-go")
     frontend_dir = os.path.join(base_dir, "frontend")
@@ -69,10 +89,14 @@ def main():
     frontend_proc = None
 
     try:
-        # 1. Start Go Fiber Backend
+        # 1. Start Go Fiber Backend (rebuild automatically when Go sources changed)
         print("[1/2] Go Fiber Backend başlatılıyor (Port 8000)...")
         go_exe = os.path.join(backend_go_dir, "boncore-pos-server.exe")
-        if not os.path.isfile(go_exe):
+        go_latest = latest_mtime(
+            [os.path.join(backend_go_dir, "cmd"), os.path.join(backend_go_dir, "internal"), os.path.join(backend_go_dir, "go.mod")],
+            extensions=(".go", "go.mod"),
+        )
+        if force_rebuild or not os.path.isfile(go_exe) or go_latest > os.path.getmtime(go_exe):
             print("  -> boncore-pos-server.exe derleniyor...")
             subprocess.run(["go", "build", "-o", "boncore-pos-server.exe", "./cmd/server"], cwd=backend_go_dir, check=True)
 
@@ -91,15 +115,29 @@ def main():
             except Exception:
                 time.sleep(0.4)
 
-        # 2. Build & Start Frontend (preview mode serves legacy ES5 SystemJS bundle for iPad 2 / iOS 9+ too)
-        print("[2/2] React + Vite Frontend derleniyor ve baslatiliyor (Port 80)...")
+        # 2. Build (only when needed) & Start Frontend Preview Server
+        print("[2/2] React + Vite Frontend başlatılıyor (Port 80)...")
         npm_cmd = find_npm()
-        subprocess.run(
-            [npm_cmd, "run", "build"],
-            cwd=frontend_dir,
-            shell=(os.name == "nt"),
-            check=True
-        )
+        dist_index = os.path.join(frontend_dir, "dist", "index.html")
+        fe_latest = latest_mtime([
+            os.path.join(frontend_dir, "src"),
+            os.path.join(frontend_dir, "public"),
+            os.path.join(frontend_dir, "index.html"),
+            os.path.join(frontend_dir, "package.json"),
+            os.path.join(frontend_dir, "vite.config.ts"),
+            os.path.join(frontend_dir, "tsconfig.json"),
+            os.path.join(frontend_dir, "tailwind.config.js"),
+        ])
+        if force_rebuild or not os.path.isfile(dist_index) or fe_latest > os.path.getmtime(dist_index):
+            print("  -> Frontend kaynakları güncel değil, derleniyor (npm run build)...")
+            subprocess.run(
+                [npm_cmd, "run", "build"],
+                cwd=frontend_dir,
+                shell=(os.name == "nt"),
+                check=True
+            )
+        else:
+            print("  -> Frontend derlemesi güncel, mevcut dist/ kullanılıyor (zorlamak için --rebuild).")
         frontend_proc = subprocess.Popen(
             [npm_cmd, "run", "preview"],
             cwd=frontend_dir,
