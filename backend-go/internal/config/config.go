@@ -19,6 +19,9 @@ type Config struct {
 	Host                string
 	Port                string
 	PublicBaseURL       string
+	CORSAllowOrigins    string
+	ServeFrontend       bool
+	FrontendDistDir     string
 	DatabaseURL         string
 	MasterDatabaseURL   string
 	SQLiteDataDir       string
@@ -52,6 +55,15 @@ func Load() *Config {
 	secret := loadOrGenerateSecret(cwd)
 
 	masterPwd := loadOrGenerateMasterPassword(cwd, env)
+	publicBaseURL := strings.TrimRight(getEnv("PUBLIC_BASE_URL", "https://boncoreapp.me"), "/")
+	defaultCORS := "*"
+	if env == "production" {
+		defaultCORS = publicBaseURL
+	}
+	defaultDistDir := filepath.Join(cwd, "..", "frontend", "dist")
+	if _, err := os.Stat(defaultDistDir); os.IsNotExist(err) {
+		defaultDistDir = filepath.Join(cwd, "frontend", "dist")
+	}
 
 	return &Config{
 		Env:                 env,
@@ -60,7 +72,10 @@ func Load() *Config {
 		APIV1Prefix:         getEnv("API_V1_STR", "/api"),
 		Host:                getEnv("HOST", "0.0.0.0"),
 		Port:                getEnv("PORT", "8000"),
-		PublicBaseURL:       strings.TrimRight(getEnv("PUBLIC_BASE_URL", "https://boncoreapp.me"), "/"),
+		PublicBaseURL:       publicBaseURL,
+		CORSAllowOrigins:    getEnv("CORS_ALLOW_ORIGINS", defaultCORS),
+		ServeFrontend:       getEnvBool("SERVE_FRONTEND", false),
+		FrontendDistDir:     getEnv("FRONTEND_DIST_DIR", defaultDistDir),
 		DatabaseURL:         getEnv("DATABASE_URL", ""),
 		MasterDatabaseURL:   getEnv("MASTER_DATABASE_URL", ""),
 		SQLiteDataDir:       getEnv("SQLITE_DATA_DIR", backendDataDir),

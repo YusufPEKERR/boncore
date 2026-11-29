@@ -6,7 +6,10 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/boncore/pos-backend/internal/api"
 	"github.com/boncore/pos-backend/internal/api/middleware"
@@ -61,10 +64,20 @@ func main() {
 		},
 	})
 
-	// Crash-Free Recovery, WAF & Request Logging Middleware
+	// Crash-Free Recovery, Security Headers, WAF & Request Logging Middleware
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 	}))
+	app.Use(func(c *fiber.Ctx) error {
+		c.Set("X-Content-Type-Options", "nosniff")
+		c.Set("X-Frame-Options", "SAMEORIGIN")
+		c.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if cfg.Env == "production" || c.Protocol() == "https" || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https") {
+			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		return c.Next()
+	})
 	app.Use(middleware.WAFMiddleware())
 	app.Use(logger.New())
 
@@ -73,16 +86,21 @@ func main() {
 		Level: compress.LevelBestSpeed,
 	}))
 
-	// CORS Configuration (100% parity with backend/app/main.py)
+	// CORS Configuration (strict origin in production, configurable via CORS_ALLOW_ORIGINS)
 	app.Use(cors.New(cors.Config{
-		AllowOrigins:     "*",
+		AllowOrigins:     cfg.CORSAllowOrigins,
 		AllowMethods:     "GET,POST,PUT,DELETE,OPTIONS,PATCH",
-		AllowHeaders:     "Origin,Content-Type,Accept,Authorization,X-Restaurant-Code,X-Tenant-Code,X-User-Role",
+		AllowHeaders:     "Origin,Content-Type,Accept,Authorization,X-Restaurant-Code,X-Tenant-Code,X-User-Role,X-Idempotency-Key,X-Agent-Key",
 		AllowCredentials: false,
 	}))
 
 	// Register All REST & WebSocket Routes
 	api.RegisterRoutes(app, services)
+
+	// Optional Production Single-Binary Frontend Serving (SERVE_FRONTEND=true)
+	if cfg.ServeFrontend {
+		mountFrontendStatic(app, cfg.FrontendDistDir)
+	}
 
 	// Graceful Shutdown Channel
 	quit := make(chan os.Signal, 1)
@@ -99,4 +117,55 @@ func main() {
 	<-quit
 	log.Println("[BonCore Go Engine] Shutting down gracefully...")
 	_ = app.Shutdown()
+}
+
+func mountFrontendStatic(app *fiber.App, distDir string) {
+	absDist, err := filepath.Abs(distDir)
+	if err != nil {
+		log.Printf("[WARN] Frontend dist path error: %v", err)
+		return
+	}
+	indexFile := filepath.Join(absDist, "index.html")
+	if _, err := os.Stat(indexFile); err != nil {
+		log.Printf("[WARN] SERVE_FRONTEND=true ancak %s bulunamadi.", indexFile)
+		return
+	}
+
+	log.Printf("[BonCore Go Engine] Serving production frontend statically from %s", absDist)
+
+	// Immutable long-term cache for Vite hashed assets (/assets/*)
+	app.Static("/assets", filepath.Join(absDist, "assets"), fiber.Static{
+		Compress:      true,
+		CacheDuration: 10 * time.Minute,
+		MaxAge:        31536000,
+		ModifyResponse: func(c *fiber.Ctx) error {
+			c.Set("Cache-Control", "public, max-age=31536000, immutable")
+			return nil
+		},
+	})
+
+	// Root static files (icons, favicon, manifest, sw.js)
+	app.Static("/", absDist, fiber.Static{
+		Compress: true,
+		Index:    "index.html",
+		ModifyResponse: func(c *fiber.Ctx) error {
+			p := c.Path()
+			if p == "/" || p == "/index.html" || p == "/sw.js" || p == "/manifest.json" {
+				c.Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			} else {
+				c.Set("Cache-Control", "public, max-age=86400")
+			}
+			return nil
+		},
+	})
+
+	// SPA Fallback for client-side routes (never swallow /api, /ws, or /static)
+	app.Get("/*", func(c *fiber.Ctx) error {
+		p := c.Path()
+		if strings.HasPrefix(p, "/api") || strings.HasPrefix(p, "/ws") || strings.HasPrefix(p, "/static") {
+			return fiber.ErrNotFound
+		}
+		c.Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		return c.SendFile(indexFile)
+	})
 }
