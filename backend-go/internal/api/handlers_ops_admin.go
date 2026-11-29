@@ -4872,7 +4872,7 @@ func RegisterMasterRoutes(group fiber.Router, svc *service.Services) {
 		cleanUser := strings.ToLower(strings.TrimSpace(payload.Username))
 		cleanPwd := strings.TrimSpace(payload.Password)
 
-		rateKey := "master:" + c.IP()
+		rateKey := "master:" + middleware.ResolveClientIP(c)
 		if !loginLimiter.Allow(rateKey) {
 			return fiber.NewError(fiber.StatusTooManyRequests, "Çok fazla başarısız giriş denemesi. Lütfen birkaç dakika sonra tekrar deneyin.")
 		}

@@ -8,6 +8,7 @@ const sharedProxy = {
   '/api': {
     target: apiTarget,
     changeOrigin: true,
+    xfwd: true,
     configure: (proxy: any) => {
       proxy.on('error', (err: any, _req: any, _res: any) => {
         console.warn('[vite proxy /api]', err?.message || err);
@@ -17,6 +18,7 @@ const sharedProxy = {
   '/ws': {
     target: wsTarget,
     ws: true,
+    xfwd: true,
     configure: (proxy: any) => {
       proxy.on('error', (err: any, _req: any, _res: any) => {
         console.warn('[vite proxy /ws]', err?.message || err);

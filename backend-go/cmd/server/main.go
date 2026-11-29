@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/boncore/pos-backend/internal/api"
+	"github.com/boncore/pos-backend/internal/api/middleware"
 	"github.com/boncore/pos-backend/internal/config"
 	"github.com/boncore/pos-backend/internal/models"
 	"github.com/boncore/pos-backend/internal/repository"
@@ -47,6 +48,7 @@ func main() {
 		AppName:               cfg.AppName,
 		DisableStartupMessage: false,
 		StrictRouting:         false, // Trailing slash (/api/settings vs /api/settings/) 307 redirect olmadan çalışır
+		BodyLimit:             50 * 1024 * 1024,
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			var e *fiber.Error
@@ -59,10 +61,11 @@ func main() {
 		},
 	})
 
-	// Crash-Free Recovery & Request Logging Middleware
+	// Crash-Free Recovery, WAF & Request Logging Middleware
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 	}))
+	app.Use(middleware.WAFMiddleware())
 	app.Use(logger.New())
 
 	// High-Performance Gzip / Brotli Compression Middleware

@@ -241,7 +241,7 @@ func RegisterAuthRoutes(group fiber.Router, svc *service.Services) {
 		cleanPwd := strings.TrimSpace(payload.Password)
 		uLow := strings.ToLower(username)
 
-		rateKey := "login:" + c.IP() + ":" + uLow
+		rateKey := "login:" + middleware.ResolveClientIP(c) + ":" + uLow
 		if !loginLimiter.Allow(rateKey) {
 			return fiber.NewError(fiber.StatusTooManyRequests, "Çok fazla başarısız giriş denemesi. Lütfen birkaç dakika sonra tekrar deneyin.")
 		}
