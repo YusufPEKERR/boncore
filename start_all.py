@@ -27,6 +27,20 @@ def ensure_environment_path():
                 current_path = p + os.pathsep + current_path
         os.environ["PATH"] = current_path
 
+def find_node():
+    """node çalıştırılabilir dosyasını bulur (npm.cmd kabuk gecikmesini atlamak için)."""
+    ensure_environment_path()
+    node_path = shutil.which("node.exe") or shutil.which("node")
+    if not node_path:
+        candidates = [
+            r"C:\Program Files\nodejs\node.exe",
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "nodejs", "node.exe"),
+        ]
+        for c in candidates:
+            if os.path.isfile(c):
+                return c
+    return node_path or "node"
+
 def find_npm():
     """npm çalıştırılabilir dosyasını bulur."""
     ensure_environment_path()
@@ -88,6 +102,7 @@ def main():
     backend_proc = None
     frontend_proc = None
 
+    t_start = time.perf_counter()
     try:
         # 1. Start Go Fiber Backend (rebuild automatically when Go sources changed)
         print("[1/2] Go Fiber Backend başlatılıyor (Port 8000)...")
@@ -105,19 +120,12 @@ def main():
             cwd=backend_go_dir
         )
 
-        import urllib.request
-        print("  -> Backend veritabanı ve API açılışı bekleniyor...")
-        for _ in range(30):
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=1) as resp:
-                    if resp.status == 200:
-                        break
-            except Exception:
-                time.sleep(0.4)
-
-        # 2. Build (only when needed) & Start Frontend Preview Server
+        # 2. Check Frontend build & launch Vite Preview directly via Node (skipping slow npm.cmd wrapper)
         print("[2/2] React + Vite Frontend başlatılıyor (Port 80)...")
-        npm_cmd = find_npm()
+        node_cmd = find_node()
+        vite_bin = os.path.join(frontend_dir, "node_modules", "vite", "bin", "vite.js")
+        use_direct_vite = os.path.isfile(vite_bin)
+
         dist_index = os.path.join(frontend_dir, "dist", "index.html")
         fe_latest = latest_mtime([
             os.path.join(frontend_dir, "src"),
@@ -129,23 +137,53 @@ def main():
             os.path.join(frontend_dir, "tailwind.config.js"),
         ])
         if force_rebuild or not os.path.isfile(dist_index) or fe_latest > os.path.getmtime(dist_index):
-            print("  -> Frontend kaynakları güncel değil, derleniyor (npm run build)...")
-            subprocess.run(
-                [npm_cmd, "run", "build"],
-                cwd=frontend_dir,
-                shell=(os.name == "nt"),
-                check=True
-            )
+            print("  -> Frontend kaynakları güncel değil, derleniyor (vite build)...")
+            if use_direct_vite:
+                subprocess.run([node_cmd, vite_bin, "build"], cwd=frontend_dir, check=True)
+            else:
+                npm_cmd = find_npm()
+                subprocess.run([npm_cmd, "run", "build"], cwd=frontend_dir, shell=(os.name == "nt"), check=True)
         else:
             print("  -> Frontend derlemesi güncel, mevcut dist/ kullanılıyor (zorlamak için --rebuild).")
-        frontend_proc = subprocess.Popen(
-            [npm_cmd, "run", "preview"],
-            cwd=frontend_dir,
-            shell=(os.name == "nt")
-        )
 
+        if use_direct_vite:
+            frontend_proc = subprocess.Popen(
+                [node_cmd, vite_bin, "preview", "--host"],
+                cwd=frontend_dir,
+            )
+        else:
+            npm_cmd = find_npm()
+            frontend_proc = subprocess.Popen(
+                [npm_cmd, "run", "preview"],
+                cwd=frontend_dir,
+                shell=(os.name == "nt")
+            )
+
+        import urllib.request
+        backend_ready = False
+        frontend_ready = False
+        deadline = time.perf_counter() + 20.0
+        while (not backend_ready or not frontend_ready) and time.perf_counter() < deadline:
+            if not backend_ready:
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=0.5) as resp:
+                        if resp.status == 200:
+                            backend_ready = True
+                except Exception:
+                    pass
+            if not frontend_ready:
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:80/", timeout=0.5) as resp:
+                        if resp.status == 200:
+                            frontend_ready = True
+                except Exception:
+                    pass
+            if not backend_ready or not frontend_ready:
+                time.sleep(0.05)
+
+        elapsed = time.perf_counter() - t_start
         print("\n" + "=" * 60)
-        print("  ✨ BONCORE SİSTEMİ AKTİF VE KULLANIMA HAZIR!")
+        print(f"  ✨ BONCORE SİSTEMİ AKTİF VE KULLANIMA HAZIR! ({elapsed:.2f} sn)")
         print("=" * 60)
         print("  🖥️  POS & Web Arayüzü : http://localhost (Port 80)")
         print("  ⚡ Go POS Server       : http://localhost:8000/health")
