@@ -2,12 +2,12 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { Grid, FileText, ChefHat, Wallet, Menu, Shield, Loader2, AlertTriangle } from 'lucide-react';
 import { Header } from './components/layout/Header';
 import { AdisyoSidebar } from './components/layout/AdisyoSidebar';
-import { FloorView } from './components/tables/FloorView';
-import { PosTerminal } from './components/pos/PosTerminal';
-import { AdisyoLogin } from './components/auth/AdisyoLogin';
 import { TabErrorBoundary } from './components/common/TabErrorBoundary';
 
 // Lazy-Loaded Heavy Views & Modals (Code-Splitting for Sub-Second Loading)
+const FloorView = lazy(() => import('./components/tables/FloorView').then(m => ({ default: m.FloorView })));
+const PosTerminal = lazy(() => import('./components/pos/PosTerminal').then(m => ({ default: m.PosTerminal })));
+const AdisyoLogin = lazy(() => import('./components/auth/AdisyoLogin').then(m => ({ default: m.AdisyoLogin })));
 const AdisyoDashboard = lazy(() => import('./components/dashboard/AdisyoDashboard').then(m => ({ default: m.AdisyoDashboard })));
 const AdisyoSettings = lazy(() => import('./components/settings/AdisyoSettings').then(m => ({ default: m.AdisyoSettings })));
 const AdisyoProfile = lazy(() => import('./components/profile/AdisyoProfile').then(m => ({ default: m.AdisyoProfile })));
@@ -19,9 +19,9 @@ const CheckoutModal = lazy(() => import('./components/cashier/CheckoutModal').th
 const DeliveryHub = lazy(() => import('./components/delivery/DeliveryHub').then(m => ({ default: m.DeliveryHub })));
 const InventoryManagement = lazy(() => import('./components/inventory/InventoryManagement').then(m => ({ default: m.InventoryManagement })));
 const QrMenuSimulator = lazy(() => import('./components/qr/QrMenuSimulator').then(m => ({ default: m.QrMenuSimulator })));
-import { FiscalModal } from './components/fiscal/FiscalModal';
+const FiscalModal = lazy(() => import('./components/fiscal/FiscalModal').then(m => ({ default: m.FiscalModal })));
 const AuditLogViewer = lazy(() => import('./components/audit/AuditLogViewer').then(m => ({ default: m.AuditLogViewer })));
-import { BuzzerListModal } from './components/tables/TableActionModals';
+const BuzzerListModal = lazy(() => import('./components/tables/TableActionModals').then(m => ({ default: m.BuzzerListModal })));
 const BroadcastAnnouncementModal = lazy(() => import('./components/notifications/BroadcastAnnouncementModal').then(m => ({ default: m.BroadcastAnnouncementModal })));
 import type { ActiveAnnouncement } from './components/notifications/BroadcastAnnouncementModal';
 const KitchenAlertsModal = lazy(() => import('./components/tables/KitchenAlertsModal').then(m => ({ default: m.KitchenAlertsModal })));
@@ -69,10 +69,6 @@ import { parseQrRouteFromUrl, QrRouteMatch } from './utils/qrCodeGenerator';
 export function getQrCustomerRoute(): QrRouteMatch | null {
   if (typeof window === 'undefined') return null;
   return parseQrRouteFromUrl(window.location.search, window.location.pathname, window.location.hash);
-}
-
-export function getQrCustomerTableId(): number | null {
-  return getQrCustomerRoute()?.tableId ?? null;
 }
 
 export const App: React.FC = () => {
@@ -1047,11 +1043,13 @@ export const App: React.FC = () => {
   const hasAuthToken = localStorage.getItem('boncore_auth') === 'true' && Boolean(localStorage.getItem('boncore_token'));
   if (viewMode === 'login' || (!isAuthenticated && !hasAuthToken)) {
     return (
-      <AdisyoLogin
-        onLoginSuccess={handleLoginSuccess}
-        onMasterLoginSuccess={handleMasterLoginSuccess}
-        onBackToLanding={handleGoToLanding}
-      />
+      <Suspense fallback={<TabLoadingFallback />}>
+        <AdisyoLogin
+          onLoginSuccess={handleLoginSuccess}
+          onMasterLoginSuccess={handleMasterLoginSuccess}
+          onBackToLanding={handleGoToLanding}
+        />
+      </Suspense>
     );
   }
 

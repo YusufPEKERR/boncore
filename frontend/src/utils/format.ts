@@ -35,12 +35,6 @@ export function formatTRTime(input: Date | string | number): string {
   return dt.toLocaleTimeString('tr-TR', { timeZone: TR_TIMEZONE, hour: '2-digit', minute: '2-digit' });
 }
 
-export function formatTRDateTime(input: Date | string | number): string {
-  const dt = parseDateSafe(input);
-  if (Number.isNaN(dt.getTime())) return '';
-  return dt.toLocaleString('tr-TR', { timeZone: TR_TIMEZONE });
-}
-
 export function formatCurrencyTRY(amount: number | string | null | undefined): string {
   const n = Number(amount || 0);
   if (!Number.isFinite(n)) return '₺0,00';

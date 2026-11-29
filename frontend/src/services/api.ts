@@ -526,11 +526,6 @@ export const api = {
     }
   },
 
-  async searchProducts(q: string): Promise<Product[]> {
-    const res = await fetch(`${API_BASE}/products/search?q=${encodeURIComponent(q)}`);
-    return ensureOkJson(res, 'Ürün araması başarısız.');
-  },
-
   // Orders
   async getOrder(orderId: number): Promise<Order> {
     const res = await fetch(`${API_BASE}/orders/${orderId}`);
@@ -592,15 +587,6 @@ export const api = {
     return res.json();
   },
 
-  async toggleHoldFire(itemIds: number[], action: 'fire' | 'hold'): Promise<any> {
-    const res = await fetch(`${API_BASE}/orders/hold-fire`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order_item_ids: itemIds, action })
-    });
-    return ensureOkJson(res, 'Bekletme / gönderme işlemi başarısız.');
-  },
-
   async voidItem(itemId: number, reasonCode: string, reasonText: string, operatorName: string, managerPin?: string): Promise<any> {
     const res = await fetch(`${API_BASE}/orders/void-item`, {
       method: 'POST',
@@ -655,25 +641,6 @@ export const api = {
       })
     });
     return ensureOkJson(res, 'İndirim uygulanamadı.');
-  },
-
-  async applyItemDiscount(itemId: number, discountType: 'percentage' | 'fixed', value: number, reason?: string, operatorName?: string, managerPin?: string): Promise<any> {
-    const res = await fetch(`${API_BASE}/orders/items/${itemId}/discount`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        discount_type: discountType,
-        value,
-        reason: reason || 'Ürün İndirimi',
-        operator_name: operatorName || 'Kasiyer',
-        manager_pin: managerPin
-      })
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || 'Ürün indirimi uygulanamadı.');
-    }
-    return res.json();
   },
 
   async removeItemDiscount(itemId: number): Promise<any> {
@@ -732,15 +699,6 @@ export const api = {
       })
     });
     return ensureOkJson(res, 'İkram uygulanamadı.');
-  },
-
-  async calculateSplitEqual(orderId: number, personCount: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/orders/split-equal`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order_id: orderId, person_count: personCount })
-    });
-    return ensureOkJson(res, 'Alman usulü bölme hesaplanamadı.');
   },
 
   // Cashier & Payments
@@ -943,11 +901,6 @@ export const api = {
     return res.json();
   },
 
-  async getRecipes(): Promise<ProductRecipe[]> {
-    const res = await fetch(`${API_BASE}/inventory/recipes`);
-    return ensureOkJson(res, 'Reçeteler alınamadı.');
-  },
-
   async getProductRecipe(productId: number): Promise<ProductRecipe> {
     const res = await fetch(`${API_BASE}/inventory/recipes/${productId}`);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || 'Reçete alınamadı.');
@@ -1043,11 +996,6 @@ export const api = {
   async getQrMenu(tableId: number): Promise<any> {
     const res = await fetch(`${API_BASE}/qr/table/${tableId}/menu`);
     return ensureOkJson(res, 'QR menü yüklenemedi.');
-  },
-
-  async getQrMenuSettings(): Promise<any> {
-    const res = await fetch(`${API_BASE}/qr/settings`);
-    return ensureOkJson(res, 'QR menü ayarları alınamadı.');
   },
 
   async updateQrMenuSettings(settings: { allow_table_payment?: boolean; allowed_category_ids?: number[] | null }): Promise<any> {
@@ -1376,20 +1324,7 @@ export const api = {
     return res.json();
   },
 
-    // Live System Time API
-  async getServerTime(): Promise<any> {
-    const res = await fetch(`${API_BASE}/settings/time`);
-    return ensureOkJson(res, 'Sunucu saati alınamadı.');
-  },
-
   // CAS CL-3000 Ethernet Scale API
-  async getScaleConfig(): Promise<any> {
-    const res = await fetch(`${API_BASE}/scale/config`, {
-      headers: getAuthHeaders(false)
-    });
-    return ensureOkJson(res, 'Terazi ayarları alınamadı.');
-  },
-
   async updateScaleConfig(payload: any): Promise<any> {
     const res = await fetch(`${API_BASE}/scale/config`, {
       method: 'POST',
