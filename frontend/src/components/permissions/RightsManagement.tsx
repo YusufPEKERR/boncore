@@ -8,7 +8,8 @@ import {
   initialPermissions,
   mergeWithInitialPermissions,
   broadcastPermissionsUpdate,
-  normalizeRoleKey
+  normalizeRoleKey,
+  isManagerToggleablePermission
 } from '../../services/permissions';
 
 export type { PermissionItem };
@@ -94,8 +95,8 @@ export const RightsManagement: React.FC<RightsManagementProps> = ({ currentUser 
   ];
 
   const handleToggle = (permId: string, roleKey: string) => {
-    // Müdür (Yönetici) sekme ve yetkileri her zaman açıktır (order_predefined_discount_only hariç)
-    if (roleKey === 'manager' && permId !== 'order_predefined_discount_only') {
+    // Müdür (Yönetici) sekme ve yetkileri her zaman açıktır (yönetici tarafından değiştirilebilir özel izinler hariç)
+    if (roleKey === 'manager' && !isManagerToggleablePermission(permId)) {
       return;
     }
     if (permId === 'def_permissions_manage' && roleKey !== 'manager') {
@@ -467,7 +468,7 @@ export const RightsManagement: React.FC<RightsManagementProps> = ({ currentUser 
 
                           {roles.map(r => {
                             const isChecked = isManagerOnlyRow ? r.key === 'manager' : p.roles[r.key as keyof typeof p.roles];
-                            const isDisabled = isManagerOnlyRow || (r.key === 'manager' && p.id !== 'order_predefined_discount_only');
+                            const isDisabled = isManagerOnlyRow || (r.key === 'manager' && !isManagerToggleablePermission(p.id));
                             return (
                               <div key={r.key} className="col-span-1 flex justify-center">
                                 <input

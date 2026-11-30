@@ -175,7 +175,7 @@ export const App: React.FC = () => {
     return localStorage.getItem('boncore_active_restaurant_name') || 'BONCORE RESTORAN';
   });
 
-  const { canTab } = useRolePermissions(currentUser);
+  const { canTab, hasPerm } = useRolePermissions(currentUser);
 
   // Verify token on startup if authenticated
   useEffect(() => {
@@ -334,12 +334,12 @@ export const App: React.FC = () => {
   // Master Broadcast Announcements
   const [activeAnnouncement, setActiveAnnouncement] = useState<ActiveAnnouncement | null>(null);
 
-  const addToast = (message: string, type = 'info') => {
+  const addToast = (message: string, type = 'info', durationMs = 3500) => {
     const id = Date.now() + Math.random();
     setToasts(prev => [...prev, { id, message, type }]);
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 3500);
+    }, durationMs);
   };
 
   // Listen to system-wide custom toast events from API interceptor and services
@@ -511,9 +511,41 @@ export const App: React.FC = () => {
       if (data && Array.isArray(data.role_permissions)) {
         broadcastPermissionsUpdate(mergeWithInitialPermissions(data.role_permissions));
       }
+    } else if (type === 'PERMISSIONS_UPDATED') {
+      if (data && Array.isArray(data.role_permissions)) {
+        broadcastPermissionsUpdate(mergeWithInitialPermissions(data.role_permissions));
+      }
     } else if (type === 'ORDER_PAID') {
       if (data && data.order_id) {
         setKitchenAlerts(prev => prev.filter(a => a.order_id !== data.order_id));
+      }
+      const isTableBillClosed = Boolean(
+        data &&
+        data.table_id &&
+        data.is_fully_paid &&
+        data.close_table !== false &&
+        data.status === 'paid'
+      );
+      if (isTableBillClosed && hasPerm('notify_table_bill_closed', false)) {
+        const matchedArea = areas.find(a => (a.tables || []).some(t => t.id === data.table_id));
+        const matchedTable = matchedArea?.tables?.find(t => t.id === data.table_id);
+        const rawTableName = String(data.table_name || matchedTable?.name || `Masa #${data.table_id}`).trim();
+        const rawAreaName = String(data.area_name || matchedArea?.name || '').trim();
+        const tableLabel =
+          rawAreaName && !rawTableName.toLowerCase().includes(rawAreaName.toLowerCase())
+            ? `${rawAreaName} - ${rawTableName}`
+            : rawTableName;
+        const totalAmt = Number(data.grand_total ?? data.paid_total ?? 0);
+        const amountText = totalAmt > 0 ? ` (₺${totalAmt.toFixed(2)})` : '';
+        const cashierText = data.cashier_name ? ` • ${data.cashier_name}` : '';
+
+        sound.cashDrawer();
+        addToast(`✅ ${tableLabel} hesabı kapatıldı${amountText}${cashierText}`, 'success', 5000);
+        sendNativeNotification({
+          title: `✅ Hesap Kapatıldı: ${tableLabel}`,
+          body: `${tableLabel} masasının hesabı kapatıldı.${totalAmt > 0 ? ` Tutar: ₺${totalAmt.toFixed(2)}` : ''}${data.cashier_name ? ` • Kasiyer: ${data.cashier_name}` : ''}`,
+          tag: `table-bill-closed-${data.order_id || data.table_id}-${Date.now()}`
+        });
       }
       scheduleLoadAreas();
       scheduleLoadCategories();

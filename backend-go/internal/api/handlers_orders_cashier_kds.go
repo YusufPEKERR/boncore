@@ -3598,6 +3598,8 @@ func RegisterCashierRoutes(group fiber.Router, svc *service.Services) {
 		var order models.Order
 		isFullyPaid := false
 		tableStatus := ""
+		tableName := ""
+		areaName := ""
 		changeAmount := 0.0
 
 		// ACID Transaction with Row-Level Locks on Order and Table
@@ -3685,6 +3687,13 @@ func RegisterCashierRoutes(group fiber.Router, svc *service.Services) {
 						var tbl models.Table
 						if err := repository.WithRowLock(tx).First(&tbl, *order.TableID).Error; err == nil {
 							tblName = tbl.Name
+							tableName = tbl.Name
+							if tbl.AreaID > 0 {
+								var area models.Area
+								if tx.Select("name").First(&area, tbl.AreaID).Error == nil {
+									areaName = area.Name
+								}
+							}
 							if tbl.OpenedAt != nil && !tbl.OpenedAt.IsZero() {
 								openedAtStr = tbl.OpenedAt.Local().Format("02.01.2006 15:04")
 								durationMin = int(now.Sub(*tbl.OpenedAt).Minutes())
@@ -3768,11 +3777,17 @@ func RegisterCashierRoutes(group fiber.Router, svc *service.Services) {
 			"order_id":        order.ID,
 			"order_no":        order.OrderNo,
 			"table_id":        order.TableID,
+			"table_name":      tableName,
+			"area_name":       areaName,
 			"status":          order.Status,
+			"grand_total":     order.GrandTotal,
 			"paid_total":      order.PaidTotal,
 			"remaining_total": order.RemainingTotal,
+			"cashier_name":    payload.CashierName,
+			"waiter_name":     order.WaiterName,
 			"is_fully_paid":   isFullyPaid,
 			"close_table":     closeTable,
+			"closed_at":       time.Now().In(service.TurkeyLoc()).Format("15:04"),
 		})
 		if isFullyPaid && order.TableID != nil {
 			if closeTable {

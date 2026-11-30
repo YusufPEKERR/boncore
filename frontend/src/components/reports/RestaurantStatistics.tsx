@@ -469,12 +469,12 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
         <div className="hidden md:block p-4 border-b border-slate-100 dark:border-slate-800 text-xs font-black uppercase tracking-wider text-slate-400">
           Restaurant İstatistikleri
         </div>
-        <div className="flex md:flex-col overflow-x-auto md:overflow-y-auto p-2 gap-1.5 md:space-y-1 no-scrollbar">
+        <div className="flex md:flex-col items-center md:items-stretch overflow-x-auto md:overflow-y-auto p-2 gap-1.5 md:gap-1 no-scrollbar">
           {tabs.map((t) => (
             <button
               key={t.id}
               onClick={() => { sound.beep(); setActiveTab(t.id); }}
-              className={`shrink-0 md:w-full px-3.5 py-2.5 md:p-3 rounded-xl text-left text-xs font-bold transition flex items-center justify-between gap-2 cursor-pointer relative whitespace-nowrap ${
+              className={`shrink-0 md:w-full px-3.5 py-2 md:p-3 rounded-xl text-left text-xs font-bold transition flex items-center justify-between gap-2 cursor-pointer relative whitespace-nowrap ${
                 activeTab === t.id
                   ? 'bg-emerald-50 md:bg-slate-100 dark:bg-slate-800 text-brand-600 md:text-slate-950 dark:text-white font-black'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50'
@@ -489,30 +489,30 @@ export const RestaurantStatistics: React.FC<RestaurantStatisticsProps> = ({ onNa
           ))}
 
           {onNavigateTab && (
-            <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
-              <div className="text-[10px] uppercase font-bold text-slate-400 px-3 py-1">
+            <div className="flex items-center gap-1.5 pl-2 ml-1 border-l border-slate-200 shrink-0 md:flex-col md:items-stretch md:gap-1 md:pl-0 md:ml-0 md:border-l-0 md:pt-2 md:mt-2 md:border-t dark:border-slate-800">
+              <div className="hidden md:block text-[10px] uppercase font-bold text-slate-400 px-3 py-1">
                 Özel Raporlar
               </div>
               <button
                 onClick={() => { sound.beep(); onNavigateTab('closed_bills_report'); }}
-                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between cursor-pointer"
+                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap"
               >
                 <span>Kapatılan Adisyonlar</span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="hidden md:block w-3.5 h-3.5 text-slate-400" />
               </button>
               <button
                 onClick={() => { sound.beep(); onNavigateTab('product_sales_report'); }}
-                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between cursor-pointer"
+                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap"
               >
                 <span>Ürün Satış Raporu</span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="hidden md:block w-3.5 h-3.5 text-slate-400" />
               </button>
               <button
                 onClick={() => { sound.beep(); onNavigateTab('day_end_report'); }}
-                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between cursor-pointer"
+                className="shrink-0 md:w-full px-3.5 py-2 md:p-2.5 rounded-xl text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:text-brand-600 transition flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap"
               >
                 <span>Gün Sonu Raporu (Z)</span>
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                <ChevronRight className="hidden md:block w-3.5 h-3.5 text-slate-400" />
               </button>
             </div>
           )}

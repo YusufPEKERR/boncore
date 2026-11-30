@@ -25,7 +25,7 @@ function dispatchSoundForEvent(type: string) {
     sound.kitchenBell();
   } else if (type === 'KITCHEN_ORDER_READY_ALERT') {
     sound.kitchenBell();
-  } else if (type === 'CASH_DRAWER_KICK' || type === 'ORDER_PAID') {
+  } else if (type === 'CASH_DRAWER_KICK') {
     sound.cashDrawer();
   } else if (type === 'KDS_ITEM_VOIDED') {
     sound.warning();

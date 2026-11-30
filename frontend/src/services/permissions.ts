@@ -20,6 +20,10 @@ export interface PermissionItem {
 
 export type RoleKey = keyof PermissionItem['roles'];
 
+export function isManagerToggleablePermission(permId: string): boolean {
+  return permId === 'order_predefined_discount_only' || permId === 'notify_table_bill_closed';
+}
+
 export const initialPermissions: PermissionItem[] = [
   // ===================== 1. MUTFAK YETKİLENDİRMELERİ =====================
   {
@@ -343,7 +347,16 @@ export const initialPermissions: PermissionItem[] = [
     roles: { waiter: false, kitchen: false, courier: false, cashier: true, manager: true, call_center: true }
   },
 
-  // ===================== 8. SEKMELER (MENÜ & EKRAN GÖRÜNÜRLÜĞÜ) =====================
+  // ===================== 8. BİLDİRİM YETKİLENDİRMELERİ =====================
+  {
+    id: 'notify_table_bill_closed',
+    title: 'Masa hesabı kapatıldığında bildirim alabilir.',
+    description: 'Herhangi bir masanın hesabı kapatıldığında hangi masanın hesabının kapatıldığına dair anlık uygulama içi ve cihaz bildirimi alınmasını sağlar.',
+    group: 'Bildirim Yetkilendirmeleri',
+    roles: { waiter: true, kitchen: false, courier: false, cashier: true, manager: true, call_center: false }
+  },
+
+  // ===================== 9. SEKMELER (MENÜ & EKRAN GÖRÜNÜRLÜĞÜ) =====================
   {
     id: 'tab_dashboard',
     title: 'Ana Sayfa (Dashboard)',
@@ -521,7 +534,9 @@ export function mergeWithInitialPermissions(savedList: any[] | null | undefined)
           kitchen: defItem.id === 'def_permissions_manage' ? false : Boolean(existing.roles.kitchen),
           courier: defItem.id === 'def_permissions_manage' ? false : Boolean(existing.roles.courier),
           cashier: defItem.id === 'def_permissions_manage' ? false : Boolean(existing.roles.cashier),
-          manager: defItem.id === 'order_predefined_discount_only' ? Boolean(existing.roles.manager) : true,
+          manager: isManagerToggleablePermission(defItem.id)
+            ? (existing.roles.manager !== undefined ? Boolean(existing.roles.manager) : defItem.roles.manager)
+            : true,
           call_center: defItem.id === 'def_permissions_manage' ? false : Boolean(existing.roles.call_center),
         }
       };
@@ -581,8 +596,8 @@ export function checkPermission(
     return roleKey === 'manager';
   }
   const perm = permissions.find(p => p.id === permId);
-  if (permId === 'order_predefined_discount_only') {
-    if (!perm) return false;
+  if (isManagerToggleablePermission(permId)) {
+    if (!perm) return defaultFallback;
     return Boolean(perm.roles[roleKey]);
   }
   if (roleKey === 'manager') {
