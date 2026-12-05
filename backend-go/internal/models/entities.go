@@ -193,6 +193,7 @@ type Product struct {
 	BasePrice   float64     `gorm:"not null" json:"base_price"`
 	PluCode     *string     `gorm:"size:20;index" json:"plu_code"`
 	Barcode     *string     `gorm:"size:50;index" json:"barcode"`
+	BarcodeType string      `gorm:"size:20;default:piece" json:"barcode_type"`
 	VatRate     float64     `gorm:"default:10.0" json:"vat_rate"`
 	Station     string      `gorm:"size:50;default:kitchen;index" json:"station"`
 	OrderIndex  int         `gorm:"default:0" json:"order_index"`

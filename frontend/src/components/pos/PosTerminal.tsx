@@ -4,7 +4,7 @@ import {
   Tag, Zap, RefreshCw, 
   ChevronUp, AlertCircle, FileText, 
   Utensils, DollarSign, X, CheckCircle2, CreditCard, Banknote, Scale,
-  ArrowDownAZ, ArrowUpZA, Clock, User, ArrowRightLeft 
+  ArrowDownAZ, ArrowUpZA, Clock, User, ArrowRightLeft, ScanBarcode
 } from 'lucide-react';
 import { Category, Product, OrderItem, Table, Order, StaffUser, Area } from '../../types';
 import { sound } from '../../services/sound';
@@ -15,6 +15,7 @@ import { ProductModifierModal } from './ProductModifierModal';
 import { printThermalReceipt } from '../fiscal/FiscalModal';
 import { initialPermissions, mergeWithInitialPermissions, PermissionItem } from '../permissions/RightsManagement';
 import { broadcastPermissionsUpdate } from '../../services/permissions';
+import { parseAndMatchBarcode, normalizeBarcodeDigits } from '../../utils/barcode';
 import { ElapsedTimer } from '../common/ElapsedTimer';
 import {
   COMPETITOR_EVENT,
@@ -81,6 +82,9 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchResults, setSearchResults] = useState<Product[] | null>(null);
   const [posSortMode, setPosSortMode] = useState<'custom' | 'az' | 'za'>('custom');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [lastScannedFeedback, setLastScannedFeedback] = useState<string | null>(null);
+  const scanFeedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (activeCategoryId !== 'ALL' && visibleCategories.length > 0 && !visibleCategories.some(c => c.id === activeCategoryId)) {
@@ -254,6 +258,7 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
 
   const isWeightProduct = (product?: Product | null): boolean => {
     if (!product) return false;
+    if (product.barcode_type === 'weight') return true;
     const u = (product.unit || '').trim().toUpperCase();
     return u === 'KG' || u === 'GR' || u === 'GRAM' || u === 'KİLO' || u === 'KILO';
   };
@@ -865,6 +870,241 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
       setCartItems(prev => [...prev, newItem]);
     }
   };
+
+  // Barkod Okuyucu Eşleştirme ve Sepete Ekleme (Adet: 13 hane +1, Gramaj: 8+4+1 ayrı satır)
+  const triggerScanFeedback = (label: string) => {
+    setLastScannedFeedback(label);
+    if (scanFeedbackTimerRef.current !== null) {
+      window.clearTimeout(scanFeedbackTimerRef.current);
+    }
+    scanFeedbackTimerRef.current = window.setTimeout(() => {
+      setLastScannedFeedback(null);
+      scanFeedbackTimerRef.current = null;
+    }, 2500);
+  };
+
+  const handleBarcodeScan = (rawCode: string, bypassStockCheck: boolean = false): boolean => {
+    if (!canOrderGeneral) {
+      sound.warning();
+      showToast('Genel sipariş alma yetkiniz kapalıdır.', 'error');
+      return false;
+    }
+
+    const allProductsList = Array.from(allProductsMap.values());
+    const match = parseAndMatchBarcode(rawCode, allProductsList);
+    if (match.ok === false) {
+      sound.warning();
+      showToast(match.message, 'error');
+      return false;
+    }
+
+    const product = match.product;
+
+    if (activeTable && activeTable.status === 'bill_printed') {
+      activeTable.status = 'occupied';
+      api.clearBillPrinted(activeTable.id).catch(() => {});
+    }
+
+    if (product.is_available === false) {
+      sound.warning();
+      showToast(`"${product.name}" şu anda satışa kapalıdır (Pasif).`, 'error');
+      return false;
+    }
+
+    // Canlı Porsiyon "86" Kontrolü
+    const requestedQty = match.mode === 'weight' ? match.quantity : 1;
+    const prodMeta = productMetaMap[product.id];
+    if (prodMeta && prodMeta.remainingPortions !== null) {
+      const inUnsavedCart = cartItems
+        .filter((i) => !i.id && i.product_id === product.id)
+        .reduce((s, i) => s + Number(i.quantity || 0), 0);
+      if (prodMeta.remainingPortions - inUnsavedCart < requestedQty) {
+        sound.warning();
+        showToast(`"${product.name}" günlük porsiyon limiti tükendi (86)!`, 'error');
+        return false;
+      }
+    }
+
+    const hasOptions = Boolean(
+      (product.variants && product.variants.length > 0) ||
+      (product.modifier_groups && product.modifier_groups.length > 0)
+    );
+
+    if (match.mode === 'piece' && hasOptions) {
+      sound.beep();
+      setSelectedProductForModal(product);
+      triggerScanFeedback(product.name);
+      return true;
+    }
+
+    if (
+      !bypassStockCheck &&
+      !checkBomStockBeforeAdd(product, requestedQty, 'add', () => handleBarcodeScan(rawCode, true))
+    ) {
+      return false;
+    }
+
+    const courseStageNum = selectedCourse === '2. Servis' ? 2 : selectedCourse === '3. Servis (Tatlı)' ? 3 : 1;
+    const courseSeatNote = formatCourseSeatNote(selectedCourse, selectedSeat);
+
+    if (match.mode === 'weight') {
+      // Gramajlı barkodda her okutulan paket sepette AYRI satır olarak eklenir
+      const cleanKg = Number(match.quantity.toFixed(3));
+      const newItem: OrderItem = {
+        product_id: product.id,
+        product_name: product.name,
+        unit_price: product.base_price,
+        quantity: cleanKg,
+        total_price: Number((cleanKg * product.base_price).toFixed(2)),
+        selected_modifiers: [],
+        negative_modifiers: [],
+        kitchen_note: courseSeatNote,
+        course_stage: courseStageNum,
+        is_hold: courseStageNum > 1,
+        added_by: currentUser?.name || 'Garson',
+      };
+      sound.beep();
+      setCartItems((prev) => [...prev, newItem]);
+      triggerScanFeedback(`${product.name} (${match.grams} gr)`);
+      showToast(`⚖️ ${product.name} — ${cleanKg.toFixed(3)} Kg (${match.grams} gr) eklendi`, 'success');
+      return true;
+    }
+
+    // Adetli barkod: sepette kaydedilmemiş aynı ürün varsa +1 arttır, yoksa 1 adet ekle
+    const existingIndex = cartItems.findIndex(
+      (i) =>
+        !i.id &&
+        i.product_id === product.id &&
+        (i.kitchen_note || '') === courseSeatNote &&
+        (!i.selected_modifiers || i.selected_modifiers.length === 0)
+    );
+
+    if (existingIndex > -1) {
+      if (!canEditItemQty) {
+        sound.warning();
+        showToast('Ürün adedi düzenleme yetkiniz bulunmamaktadır.', 'error');
+        return false;
+      }
+      sound.beep();
+      setCartItems((prev) =>
+        prev.map((item, idx) => {
+          if (idx === existingIndex) {
+            const newQty = Number((Number(item.quantity) + 1).toFixed(3));
+            return { ...item, quantity: newQty, total_price: Number((newQty * item.unit_price).toFixed(2)) };
+          }
+          return item;
+        })
+      );
+    } else {
+      sound.beep();
+      const newItem: OrderItem = {
+        product_id: product.id,
+        product_name: product.name,
+        unit_price: product.base_price,
+        quantity: 1,
+        total_price: product.base_price,
+        selected_modifiers: [],
+        negative_modifiers: [],
+        kitchen_note: courseSeatNote,
+        course_stage: courseStageNum,
+        is_hold: courseStageNum > 1,
+        added_by: currentUser?.name || 'Garson',
+      };
+      setCartItems((prev) => [...prev, newItem]);
+    }
+    triggerScanFeedback(`${product.name} (+1)`);
+    showToast(`📦 ${product.name} (+1 Adet)`, 'success');
+    return true;
+  };
+
+  const handleBarcodeScanRef = useRef(handleBarcodeScan);
+  handleBarcodeScanRef.current = handleBarcodeScan;
+
+  const isAnyPosModalOpen = Boolean(
+    weightModalProduct ||
+    selectedProductForModal ||
+    isTimerModalOpen ||
+    isFastPayModalOpen ||
+    isNoteModalOpen ||
+    isPrinterSelectModalOpen ||
+    isDiscountModalOpen ||
+    isTreatModalOpen ||
+    isVoidModalOpen ||
+    isCancelOrderModalOpen ||
+    bomStockWarningModal
+  );
+  const isAnyPosModalOpenRef = useRef(isAnyPosModalOpen);
+  isAnyPosModalOpenRef.current = isAnyPosModalOpen;
+
+  // Global USB / Bluetooth HID Barkod Okuyucu Dinleyicisi
+  useEffect(() => {
+    let buffer = '';
+    let lastKeyTime = 0;
+    let clearTimer: number | null = null;
+
+    const resetBuffer = () => {
+      buffer = '';
+      lastKeyTime = 0;
+      if (clearTimer !== null) {
+        window.clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isAnyPosModalOpenRef.current) {
+        resetBuffer();
+        return;
+      }
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl) {
+        // Arama kutusu odaklıysa kendi onKeyDown handler'ı işler
+        if (activeEl === searchInputRef.current) return;
+        const tag = activeEl.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl.isContentEditable) {
+          return;
+        }
+      }
+
+      const now = Date.now();
+      if (e.key === 'Enter') {
+        if (buffer.length >= 8) {
+          const scanned = buffer;
+          resetBuffer();
+          e.preventDefault();
+          handleBarcodeScanRef.current(scanned);
+        } else {
+          resetBuffer();
+        }
+        return;
+      }
+
+      if (e.key.length === 1 && /^[0-9]$/.test(e.key)) {
+        if (lastKeyTime > 0 && now - lastKeyTime > 120) {
+          buffer = '';
+        }
+        buffer += e.key;
+        lastKeyTime = now;
+        if (clearTimer !== null) window.clearTimeout(clearTimer);
+        clearTimer = window.setTimeout(() => {
+          buffer = '';
+          lastKeyTime = 0;
+          clearTimer = null;
+        }, 450);
+      } else if (e.key !== 'Shift') {
+        resetBuffer();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (clearTimer !== null) window.clearTimeout(clearTimer);
+      if (scanFeedbackTimerRef.current !== null) window.clearTimeout(scanFeedbackTimerRef.current);
+    };
+  }, []);
 
   const handleInlineIncrease = (e: React.MouseEvent, product: Product) => {
     e.stopPropagation();
@@ -2724,12 +2964,35 @@ export const PosTerminal: React.FC<PosTerminalProps> = ({
           <div className="relative flex-1 max-w-xl">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Ürün veya Barkod Ara..."
-              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3 py-1.5 sm:py-2 text-xs md:text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-brand-500"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const digits = normalizeBarcodeDigits(searchQuery);
+                  if (digits.length >= 8) {
+                    e.preventDefault();
+                    handleBarcodeScan(searchQuery);
+                    setSearchQuery('');
+                    setSearchResults(null);
+                  }
+                }
+              }}
+              placeholder="Ürün ara veya barkod okutun..."
+              className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3 sm:pr-32 py-1.5 sm:py-2 text-xs md:text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-brand-500"
             />
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-black absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none transition-all ${
+                lastScannedFeedback
+                  ? 'bg-emerald-500 text-white shadow-xs'
+                  : 'bg-slate-200/70 dark:bg-slate-700/70 text-slate-500 dark:text-slate-300'
+              }`}
+              title="USB / Bluetooth barkod okuyucu aktif"
+            >
+              <ScanBarcode className="w-3 h-3 shrink-0" />
+              <span className="max-w-[110px] truncate">{lastScannedFeedback || 'Barkod Hazır'}</span>
+            </span>
           </div>
 
           {/* Action Toolbar Icons */}

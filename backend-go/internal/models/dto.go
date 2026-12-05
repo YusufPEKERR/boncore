@@ -222,6 +222,7 @@ type ProductMenuDTO struct {
 	BasePrice          float64            `json:"base_price"`
 	PluCode            *string            `json:"plu_code"`
 	Barcode            *string            `json:"barcode"`
+	BarcodeType        string             `json:"barcode_type"`
 	VatRate            float64            `json:"vat_rate"`
 	Station            string             `json:"station"`
 	OrderIndex         int                `json:"order_index"`

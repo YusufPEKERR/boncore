@@ -2302,6 +2302,40 @@ func RegisterTablesRoutes(group fiber.Router, svc *service.Services) {
 	})
 }
 
+func normalizeBarcodeType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "weight", "gramaj", "gram", "gr", "kg", "kilo":
+		return "weight"
+	default:
+		return "piece"
+	}
+}
+
+func normalizeProductBarcode(raw *string, barcodeType string) *string {
+	if raw == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return nil
+	}
+	var digits strings.Builder
+	for _, r := range trimmed {
+		if r >= '0' && r <= '9' {
+			digits.WriteRune(r)
+		}
+	}
+	d := digits.String()
+	if normalizeBarcodeType(barcodeType) == "weight" && len(d) >= 8 {
+		p8 := d[:8]
+		return &p8
+	}
+	if d != "" && len(d) == len(strings.ReplaceAll(strings.ReplaceAll(trimmed, " ", ""), "-", "")) {
+		return &d
+	}
+	return &trimmed
+}
+
 // ============================================================================
 // 4. PRODUCTS & CATEGORIES ROUTER (/api/products)
 // ============================================================================
@@ -2423,6 +2457,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 					"base_price":          p.BasePrice,
 					"plu_code":            p.PluCode,
 					"barcode":             p.Barcode,
+					"barcode_type":        normalizeBarcodeType(p.BarcodeType),
 					"vat_rate":            p.VatRate,
 					"station":             station,
 					"order_index":         p.OrderIndex,
@@ -2471,9 +2506,28 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 			return c.JSON([]fiber.Map{})
 		}
 		var products []models.Product
-		db.Preload("Variants").Preload("ModifierGroups.Options").
-			Where("LOWER(name) LIKE ? OR plu_code = ? OR barcode = ?", "%"+strings.ToLower(q)+"%", q, q).
-			Find(&products)
+		prefix8 := ""
+		if len(q) >= 12 {
+			allDigits := true
+			for _, r := range q {
+				if r < '0' || r > '9' {
+					allDigits = false
+					break
+				}
+			}
+			if allDigits {
+				prefix8 = q[:8]
+			}
+		}
+		if prefix8 != "" {
+			db.Preload("Variants").Preload("ModifierGroups.Options").
+				Where("LOWER(name) LIKE ? OR plu_code = ? OR barcode = ? OR (barcode_type = 'weight' AND barcode = ?)", "%"+strings.ToLower(q)+"%", q, q, prefix8).
+				Find(&products)
+		} else {
+			db.Preload("Variants").Preload("ModifierGroups.Options").
+				Where("LOWER(name) LIKE ? OR plu_code = ? OR barcode = ?", "%"+strings.ToLower(q)+"%", q, q).
+				Find(&products)
+		}
 
 		out := make([]fiber.Map, 0, len(products))
 		for _, p := range products {
@@ -2484,6 +2538,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 				"base_price":   p.BasePrice,
 				"plu_code":     p.PluCode,
 				"barcode":      p.Barcode,
+				"barcode_type": normalizeBarcodeType(p.BarcodeType),
 				"station":      p.Station,
 				"is_available": p.IsAvailable,
 				"variants":     p.Variants,
@@ -2629,6 +2684,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 			VatRate            *float64 `json:"vat_rate"`
 			PluCode            *string  `json:"plu_code"`
 			Barcode            *string  `json:"barcode"`
+			BarcodeType        string   `json:"barcode_type"`
 			Station            string   `json:"station"`
 			IsAvailable        *bool    `json:"is_available"`
 			ShowInPos          *bool    `json:"show_in_pos"`
@@ -2662,6 +2718,7 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 		if payload.VatRate != nil && *payload.VatRate >= 0 {
 			vatRate = *payload.VatRate
 		}
+		bType := normalizeBarcodeType(payload.BarcodeType)
 		prod := models.Product{
 			CategoryID:    payload.CategoryID,
 			Name:          strings.TrimSpace(payload.Name),
@@ -2669,7 +2726,8 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 			BasePrice:     payload.BasePrice,
 			VatRate:       vatRate,
 			PluCode:       payload.PluCode,
-			Barcode:       payload.Barcode,
+			Barcode:       normalizeProductBarcode(payload.Barcode, bType),
+			BarcodeType:   bType,
 			Station:       station,
 			IsAvailable:   avail,
 			ShowInPos:     showPos,
@@ -2738,17 +2796,17 @@ func RegisterProductsRoutes(group fiber.Router, svc *service.Services) {
 				prod.PluCode = nil
 			}
 		}
+		if v, ok := payload["barcode_type"].(string); ok {
+			prod.BarcodeType = normalizeBarcodeType(v)
+		}
 		if v, exists := payload["barcode"]; exists {
 			if s, ok := v.(string); ok {
-				tr := strings.TrimSpace(s)
-				if tr == "" {
-					prod.Barcode = nil
-				} else {
-					prod.Barcode = &tr
-				}
+				prod.Barcode = normalizeProductBarcode(&s, prod.BarcodeType)
 			} else if v == nil {
 				prod.Barcode = nil
 			}
+		} else if prod.Barcode != nil && normalizeBarcodeType(prod.BarcodeType) == "weight" {
+			prod.Barcode = normalizeProductBarcode(prod.Barcode, prod.BarcodeType)
 		}
 		if v, exists := payload["description"]; exists {
 			if s, ok := v.(string); ok {

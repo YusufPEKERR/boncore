@@ -92,6 +92,7 @@ export interface Product {
   base_price: number;
   plu_code?: string;
   barcode?: string;
+  barcode_type?: 'piece' | 'weight';
   vat_rate?: number;
   station: 'kitchen' | 'bar' | 'pastry' | 'grill';
   order_index?: number;

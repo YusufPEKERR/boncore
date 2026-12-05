@@ -3,11 +3,18 @@ import {
   Plus, Search, Copy, Trash2, Edit3, CheckCircle2, 
   AlertTriangle, Layers, ArrowLeft, Save, Scale, 
   DollarSign, Utensils, X, ChefHat, Sparkles, Eye, EyeOff, GripVertical,
-  ArrowDownAZ, ArrowUpZA
+  ArrowDownAZ, ArrowUpZA, ScanBarcode
 } from 'lucide-react';
 import { Category, Product, Ingredient, RecipeItem, ProductRecipe } from '../../types';
 import { sound } from '../../services/sound';
 import { api } from '../../services/api';
+import {
+  BarcodeType,
+  extractWeightBarcodePrefix,
+  findConflictingBarcodeProduct,
+  getEffectiveBarcodeType,
+  normalizeBarcodeDigits,
+} from '../../utils/barcode';
 import {
   ALLERGEN_OPTIONS,
   COMPETITOR_EVENT,
@@ -48,6 +55,8 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
   const [prodStation, setProdStation] = useState<'kitchen' | 'bar' | 'pastry' | 'grill'>('kitchen');
   const [prodPlu, setProdPlu] = useState<string>('');
   const [prodBarcode, setProdBarcode] = useState<string>('');
+  const [prodBarcodeType, setProdBarcodeType] = useState<BarcodeType>('piece');
+  const [weightBarcodeSamplePreview, setWeightBarcodeSamplePreview] = useState<{ grams: number; kg: number; checkDigit?: string } | null>(null);
   const [prodVatRate, setProdVatRate] = useState<number>(10);
   const [prodIsAvailable, setProdIsAvailable] = useState<boolean>(true);
   const [prodShowInPos, setProdShowInPos] = useState<boolean>(true);
@@ -176,6 +185,8 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     setProdStation(p.station || 'kitchen');
     setProdPlu(p.plu_code || '');
     setProdBarcode(p.barcode || '');
+    setProdBarcodeType(getEffectiveBarcodeType(p));
+    setWeightBarcodeSamplePreview(null);
     setProdVatRate(p.vat_rate ?? 10);
     setProdIsAvailable(p.is_available ?? true);
     setProdShowInPos(p.show_in_pos ?? true);
@@ -236,6 +247,8 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     setProdStation('kitchen');
     setProdPlu('');
     setProdBarcode('');
+    setProdBarcodeType('piece');
+    setWeightBarcodeSamplePreview(null);
     setProdVatRate(10);
     setProdIsAvailable(true);
     setProdShowInPos(true);
@@ -355,6 +368,62 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     return Math.max(0, ((prodPrice - totalRecipeCost) / prodPrice) * 100);
   }, [prodPrice, totalRecipeCost]);
 
+  const allCatalogProducts = useMemo(
+    () => categories.flatMap((c) => c.products || []),
+    [categories]
+  );
+
+  const barcodeConflict = useMemo(
+    () => findConflictingBarcodeProduct(prodBarcode, prodBarcodeType, allCatalogProducts, selectedProduct?.id),
+    [prodBarcode, prodBarcodeType, allCatalogProducts, selectedProduct?.id]
+  );
+
+  const handleBarcodeTypeSwitch = (nextType: BarcodeType) => {
+    sound.beep();
+    setProdBarcodeType(nextType);
+    setWeightBarcodeSamplePreview(null);
+    if (nextType === 'weight' && prodBarcode) {
+      const preview = extractWeightBarcodePrefix(prodBarcode);
+      setProdBarcode(preview.prefix8);
+      if (preview.sampleGrams !== undefined && preview.sampleKg !== undefined) {
+        setWeightBarcodeSamplePreview({
+          grams: preview.sampleGrams,
+          kg: preview.sampleKg,
+          checkDigit: preview.sampleCheckDigit,
+        });
+      }
+    } else if (nextType === 'piece' && prodBarcode) {
+      setProdBarcode(normalizeBarcodeDigits(prodBarcode).slice(0, 13));
+    }
+  };
+
+  const handleBarcodeInputChange = (rawVal: string) => {
+    const digits = normalizeBarcodeDigits(rawVal);
+    if (prodBarcodeType === 'weight') {
+      if (digits.length >= 12) {
+        const preview = extractWeightBarcodePrefix(digits);
+        setProdBarcode(preview.prefix8);
+        if (preview.sampleGrams !== undefined && preview.sampleKg !== undefined) {
+          setWeightBarcodeSamplePreview({
+            grams: preview.sampleGrams,
+            kg: preview.sampleKg,
+            checkDigit: preview.sampleCheckDigit,
+          });
+        } else {
+          setWeightBarcodeSamplePreview(null);
+        }
+        sound.beep();
+        showToast(`İlk 8 hane (${preview.prefix8}) ürün barkod ön eki olarak alındı.`, 'success');
+      } else {
+        setProdBarcode(digits.slice(0, 8));
+        setWeightBarcodeSamplePreview(null);
+      }
+    } else {
+      setProdBarcode(digits.slice(0, 13));
+      setWeightBarcodeSamplePreview(null);
+    }
+  };
+
   // Save Product Details & Recipe to Backend
   const handleSaveProductAndRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -365,6 +434,24 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
     if (!prodName.trim()) {
       showToast('Lütfen ürün adını giriniz.', 'error');
       return;
+    }
+    const cleanBarcodeDigits = normalizeBarcodeDigits(prodBarcode);
+    if (cleanBarcodeDigits) {
+      if (prodBarcodeType === 'weight' && cleanBarcodeDigits.length !== 8) {
+        sound.warning();
+        showToast('Gramajlı barkod için ilk 8 haneli ürün ön ekini giriniz (tam 8 rakam).', 'error');
+        return;
+      }
+      if (prodBarcodeType === 'piece' && cleanBarcodeDigits.length !== 13) {
+        sound.warning();
+        showToast('Adetli ürün barkodu tam 13 hane olmalıdır.', 'error');
+        return;
+      }
+      if (barcodeConflict) {
+        sound.warning();
+        showToast(`Bu barkod zaten "${barcodeConflict.name}" ürününde tanımlı.`, 'error');
+        return;
+      }
     }
     sound.beep();
     setSaving(true);
@@ -383,7 +470,8 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
           unit: prodUnit,
           station: prodStation,
           plu_code: prodPlu.trim() || undefined,
-          barcode: prodBarcode.trim() || undefined,
+          barcode: cleanBarcodeDigits || undefined,
+          barcode_type: prodBarcodeType,
           is_available: prodIsAvailable,
           show_in_pos: prodShowInPos,
           allow_negative_stock: prodTrackStock ? prodAllowNegStock : false,
@@ -401,8 +489,9 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
           ...(prodTrackStock ? { stock_quantity: Number(prodStock) } : {}),
           unit: prodUnit,
           station: prodStation,
-          plu_code: prodPlu.trim() || undefined,
-          barcode: prodBarcode.trim() || undefined,
+          plu_code: prodPlu.trim() || '',
+          barcode: cleanBarcodeDigits || '',
+          barcode_type: prodBarcodeType,
           is_available: prodIsAvailable,
           show_in_pos: prodShowInPos,
           allow_negative_stock: prodTrackStock ? prodAllowNegStock : false,
@@ -1086,15 +1175,86 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <label className="text-slate-500 block mb-1">Barkod Numarası:</label>
-                    <input
-                      type="text"
-                      value={prodBarcode}
-                      onChange={(e) => setProdBarcode(e.target.value)}
-                      placeholder="Örn: 8690123456789"
-                      className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 font-mono text-slate-900 dark:text-white"
-                    />
+                  {/* Barkod Okuyucu & Satış Tipi Eşleştirme */}
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-slate-700 dark:text-slate-200 font-black text-xs flex items-center gap-1.5">
+                        <ScanBarcode className="w-4 h-4 text-brand-600" />
+                        <span>Barkod Okuyucu Ayarı</span>
+                      </label>
+                      <span className="text-[10px] font-mono font-bold text-slate-400">
+                        {normalizeBarcodeDigits(prodBarcode).length}/{prodBarcodeType === 'weight' ? 8 : 13} hane
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleBarcodeTypeSwitch('piece')}
+                        className={`px-3 py-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-start ${
+                          prodBarcodeType === 'piece'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-brand-600 text-brand-700 dark:text-emerald-300 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>Adet (13 Hane)</span>
+                        <span className="text-[10px] font-semibold opacity-75">Her okutmada +1 artar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleBarcodeTypeSwitch('weight')}
+                        className={`px-3 py-2 rounded-xl text-xs font-black border transition cursor-pointer flex flex-col items-start ${
+                          prodBarcodeType === 'weight'
+                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 text-blue-700 dark:text-blue-300 shadow-2xs'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span>Gramaj (İlk 8 Hane)</span>
+                        <span className="text-[10px] font-semibold opacity-75">8 ürün + 4 gr + 1 kontrol</span>
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="text-slate-500 text-[11px] block mb-1">
+                        {prodBarcodeType === 'weight'
+                          ? 'Ürün Barkod Ön Eki (İlk 8 Hane — 13 haneli terazi etiketi okutursanız ilk 8 hane otomatik alınır):'
+                          : 'Barkod Numarası (13 Hane — barkod okuyucuyla doğrudan okutabilirsiniz):'}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={prodBarcode}
+                        onChange={(e) => handleBarcodeInputChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                          }
+                        }}
+                        placeholder={prodBarcodeType === 'weight' ? 'Örn: 27000105' : 'Örn: 8690504012345'}
+                        className={`w-full bg-white dark:bg-slate-900 border rounded-xl p-2.5 font-mono text-slate-900 dark:text-white font-bold tracking-wider ${
+                          barcodeConflict
+                            ? 'border-rose-500 focus:border-rose-500'
+                            : 'border-slate-300 dark:border-slate-700 focus:border-brand-500'
+                        }`}
+                      />
+                    </div>
+
+                    {weightBarcodeSamplePreview && prodBarcodeType === 'weight' && (
+                      <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[11px] font-mono text-blue-800 dark:text-blue-300">
+                        Ön Ek: <strong>{prodBarcode}</strong> • Örnek Gramaj: <strong>{weightBarcodeSamplePreview.grams} gr ({weightBarcodeSamplePreview.kg} Kg)</strong>
+                        {weightBarcodeSamplePreview.checkDigit ? ` • Kontrol: ${weightBarcodeSamplePreview.checkDigit}` : ''}
+                      </div>
+                    )}
+
+                    {barcodeConflict && (
+                      <div className="p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Bu barkod zaten <strong>{barcodeConflict.name}</strong> ürününde kayıtlı!
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1628,6 +1788,23 @@ export const ProductDefinitions: React.FC<ProductDefinitionsProps> = ({
                     <span className="text-[11px] font-semibold text-slate-400">
                       {p.station === 'bar' ? 'Bar / İçecek' : p.station === 'grill' ? 'Izgara / Kebap' : 'Mutfak'} • {p.unit || 'Adet'}
                     </span>
+                    {p.barcode && (
+                      <div className="mt-1 flex items-center justify-center">
+                        <span
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
+                            getEffectiveBarcodeType(p) === 'weight'
+                              ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
+                              : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                          }`}
+                        >
+                          <ScanBarcode className="w-3 h-3 shrink-0" />
+                          <span>{p.barcode}</span>
+                          <span className="opacity-75">
+                            ({getEffectiveBarcodeType(p) === 'weight' ? 'Gr' : 'Adet'})
+                          </span>
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card Bottom: Price (Left) + Real Stock (Right) */}
