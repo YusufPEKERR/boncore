@@ -1,8 +1,8 @@
 {
   "server_url": "https://boncoreapp.me",
-  "restaurant_code": "",
+  "restaurant_code": "moda-meyhane",
   "agent_api_key": "",
-  "terminal_id": "",
+  "terminal_id": "kasa-1",
   "terminal_name": "Kasa 1",
   "scale_default_ip": "192.168.1.150",
   "scale_default_port": 2004,

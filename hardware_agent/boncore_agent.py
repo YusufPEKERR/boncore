@@ -497,7 +497,10 @@ def cloud_relay_worker():
                 local_ip = get_local_ip()
                 last_ip_refresh = now
 
-            headers = {"Content-Type": "application/json"}
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": f"BonCoreAgent/{AGENT_VERSION}"
+            }
             if restaurant_code:
                 headers["X-Restaurant-Code"] = restaurant_code
             if agent_api_key:
@@ -676,7 +679,7 @@ class LocalHttpHandler(BaseHTTPRequestHandler):
 def main():
     load_config()
     local_ip = get_local_ip()
-    server_url = CONFIG.get("server_url", "https://contributing-sustained-cure-posting.trycloudflare.com")
+    server_url = CONFIG.get("server_url", "https://boncoreapp.me")
 
     # Start Cloud Relay Worker in background thread
     t = threading.Thread(target=cloud_relay_worker, daemon=True)

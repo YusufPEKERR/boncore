@@ -5,7 +5,7 @@
 #define MyAppName "BonCore Donanım Köprüsü"
 #define MyAppVersion "2.5.0"
 #define MyAppPublisher "BonCore POS"
-#define MyAppURL "https://boncore.com"
+#define MyAppURL "https://boncoreapp.me"
 #define MyAppExeName "BonCoreAgent.exe"
 
 [Setup]

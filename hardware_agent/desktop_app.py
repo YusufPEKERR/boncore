@@ -445,6 +445,10 @@ def load_config():
     if reg_cfg:
         cfg.update(reg_cfg)
 
+    # Kullanıcı özel bir sunucu URL'si girmediyse varsayılan üretim URL'sini (https://boncoreapp.me) koru
+    if not cfg.get("user_customized") or not str(cfg.get("server_url") or "").strip():
+        cfg["server_url"] = DEFAULT_CONFIG["server_url"]
+
     # ZIP paketinden gelen özel restoran kodu varsa önceliklendir
     if local_rc:
         cfg["restaurant_code"] = local_rc

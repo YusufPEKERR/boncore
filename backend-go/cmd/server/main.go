@@ -46,12 +46,26 @@ func main() {
 		defer services.Scheduler.Stop()
 	}
 
+	// Trusted Cloudflare IPv4/IPv6 + Loopback ranges so CF-Connecting-IP cannot be spoofed
+	trustedProxies := []string{
+		"127.0.0.1", "::1",
+		"173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
+		"141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
+		"197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+		"104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+		"2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32",
+		"2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
+	}
+
 	// Initialize Fiber v2 Engine with FastAPI-compatible JSON ErrorHandler (`{"detail": "..."}`)
 	app := fiber.New(fiber.Config{
-		AppName:               cfg.AppName,
-		DisableStartupMessage: false,
-		StrictRouting:         false, // Trailing slash (/api/settings vs /api/settings/) 307 redirect olmadan çalışır
-		BodyLimit:             50 * 1024 * 1024,
+		AppName:                 cfg.AppName,
+		DisableStartupMessage:   false,
+		StrictRouting:           false, // Trailing slash (/api/settings vs /api/settings/) 307 redirect olmadan çalışır
+		BodyLimit:               50 * 1024 * 1024,
+		EnableTrustedProxyCheck: true,
+		TrustedProxies:          trustedProxies,
+		ProxyHeader:             "CF-Connecting-IP",
 		ErrorHandler: func(c *fiber.Ctx, err error) error {
 			code := fiber.StatusInternalServerError
 			var e *fiber.Error
@@ -64,15 +78,36 @@ func main() {
 		},
 	})
 
-	// Crash-Free Recovery, Security Headers, WAF & Request Logging Middleware
+	// Crash-Free Recovery, Canonical HTTPS Redirect, Security Headers, WAF & Request Logging Middleware
 	app.Use(recover.New(recover.Config{
 		EnableStackTrace: true,
 	}))
 	app.Use(func(c *fiber.Ctx) error {
+		if cfg.Env == "production" {
+			host := strings.ToLower(strings.TrimSpace(c.Hostname()))
+			isLocal := host == "localhost" || host == "127.0.0.1" || host == "::1" || host == ""
+			if !isLocal && c.Path() != "/health" {
+				isHttpForwarded := strings.EqualFold(c.Get("X-Forwarded-Proto"), "http")
+				isWwwHost := strings.HasPrefix(host, "www.")
+				if isHttpForwarded || isWwwHost {
+					canonicalBase := strings.TrimRight(cfg.PublicBaseURL, "/")
+					if canonicalBase == "" {
+						canonicalBase = "https://" + strings.TrimPrefix(host, "www.")
+					}
+					status := fiber.StatusMovedPermanently
+					if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
+						status = fiber.StatusPermanentRedirect
+					}
+					return c.Redirect(canonicalBase+c.OriginalURL(), status)
+				}
+			}
+		}
+
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("X-Frame-Options", "SAMEORIGIN")
 		c.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		c.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		c.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' ws: wss: http://127.0.0.1:9099 http://localhost:9099 http://127.0.0.1:* http://localhost:* https:; media-src 'self' data: blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'")
 		if cfg.Env == "production" || c.Protocol() == "https" || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https") {
 			c.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}

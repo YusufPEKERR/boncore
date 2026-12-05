@@ -46,7 +46,7 @@ $env:BONCORE_ENV = "production"
 $env:HOST = "0.0.0.0"
 $env:PORT = "80"
 $env:PUBLIC_BASE_URL = "https://boncoreapp.me"
-$env:CORS_ALLOW_ORIGINS = "https://boncoreapp.me,http://localhost,http://127.0.0.1"
+$env:CORS_ALLOW_ORIGINS = "https://boncoreapp.me,https://www.boncoreapp.me,http://localhost,http://127.0.0.1"
 $env:SERVE_FRONTEND = "true"
 $env:FRONTEND_DIST_DIR = $FrontendDistDir
 
