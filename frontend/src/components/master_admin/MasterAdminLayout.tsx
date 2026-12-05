@@ -3,7 +3,7 @@ import {
   Building2, Users, CreditCard, Sparkles, LayoutDashboard, 
   KeyRound, ShieldCheck, LogOut, Globe, Utensils, 
   Menu, X, Phone, DollarSign, ArrowRight, Activity, 
-  GitBranch, Megaphone, LifeBuoy, HardDrive, Sun, Moon, Database
+  GitBranch, Megaphone, LifeBuoy, HardDrive, Sun, Moon, Database, Wrench
 } from 'lucide-react';
 import { MasterDashboardView } from './MasterDashboardView';
 import { MasterTenantsView } from './MasterTenantsView';
@@ -16,6 +16,7 @@ import { MasterBroadcastView } from './MasterBroadcastView';
 import { MasterTicketsView } from './MasterTicketsView';
 import { MasterBackupQuotaView } from './MasterBackupQuotaView';
 import { MasterDataManagementView } from './MasterDataManagementView';
+import { MasterSystemCleanupView } from './MasterSystemCleanupView';
 import { sound } from '../../services/sound';
 import { useTheme } from '../../context/ThemeContext';
 import { useWebSocket } from '../../services/websocket';
@@ -37,6 +38,7 @@ export type MasterAdminTab =
   | 'tickets' 
   | 'backups' 
   | 'data_mgmt'
+  | 'maintenance'
   | 'users' 
   | 'leads';
 
@@ -192,6 +194,7 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
     { id: 'tickets', label: 'Destek & Talep Yönetimi', icon: LifeBuoy, badge: newTicketsCount > 0 ? newTicketsCount : undefined },
     { id: 'backups', label: 'Yedekleme & Veri Kotası', icon: HardDrive },
     { id: 'data_mgmt', label: 'Veri & Rapor Yönetimi', icon: Database },
+    { id: 'maintenance', label: 'Sistem Bakım & Temizlik', icon: Wrench },
     { id: 'users', label: 'Restoran Kullanıcıları & Şifre', icon: KeyRound },
     { id: 'leads', label: 'Gelen Müşteri Talepleri', icon: Sparkles, badge: newLeadsCount || undefined }
   ];
@@ -423,6 +426,10 @@ export const MasterAdminLayout: React.FC<MasterAdminLayoutProps> = ({
               onNavigateTab={(tab) => setActiveTab(tab as MasterAdminTab)}
               onRefreshMasterData={loadAllMasterData}
             />
+          )}
+
+          {activeTab === 'maintenance' && (
+            <MasterSystemCleanupView />
           )}
 
           {activeTab === 'users' && (

@@ -89,4 +89,5 @@ func RegisterRoutes(app *fiber.App, svc *service.Services) {
 	RegisterSaaSFleetRoutes(masterGroup, apiGroup, svc)
 	RegisterSaaSAnnouncementRoutes(masterGroup, apiGroup, svc)
 	RegisterSaaSSupportRoutes(masterGroup, apiGroup, svc)
+	RegisterSaaSMaintenanceRoutes(masterGroup, svc)
 }
